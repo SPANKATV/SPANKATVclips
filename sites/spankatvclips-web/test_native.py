@@ -4,6 +4,12 @@ sys.path.insert(0,str(Path(__file__).parent))
 from timer_overlay import Stopwatch
 from native_voice import VoiceListener,timer_action
 class Tests(unittest.TestCase):
+ def test_high_sensitivity(self):
+  import numpy as np
+  from native_voice import boost_speech
+  self.assertEqual(boost_speech(np.zeros(100,dtype='int16')).max(),0)
+  self.assertEqual(boost_speech(np.array([100,-100],dtype='int16')).tolist(),[200,-200])
+  loud=boost_speech(np.array([32000,-32000],dtype='int16'));self.assertLessEqual(int(abs(loud.astype('int32')).max()),24000)
  def test_clock(self):
   now=[0];w=Stopwatch(lambda:now[0]);w.start();now[0]=185;self.assertEqual(w.text(),'03:05');w.pause();now[0]=200;self.assertEqual(w.text(),'03:05');w.start();now[0]=210;self.assertEqual(w.text(),'03:15');w.reset();self.assertEqual(w.text(),'00:00')
  def test_aliases(self):

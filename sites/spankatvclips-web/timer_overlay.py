@@ -43,7 +43,10 @@ class TimerOverlay:
             try:
                 while True:
                     action=self.commands.get_nowait()
-                    if action=='clip_pending':
+                    if action=='transcribing':show_notice('Transcrevendo…',30)
+                    elif action=='transcribed':
+                        if label.cget('text')=='Transcrevendo…':notice_until[0]=0
+                    elif action=='clip_pending':
                         watch.pause();show_notice('Preparando…',120)
                     elif action=='clip_ready':show_notice('Clipado ✓',7)
                     elif action=='clip_failed':show_notice('Erro ao clipar',9)
@@ -77,7 +80,7 @@ if __name__=='__main__':
         def reader():
             for line in sys.stdin:
                 action=line.strip()
-                if action in ('start','pause','reset','hide','delete','clip_pending','clip_ready','clip_failed'):overlay.send(action)
+                if action in ('start','pause','reset','hide','delete','clip_pending','clip_ready','clip_failed','transcribing','transcribed'):overlay.send(action)
             overlay.send('close')
         reader_thread=threading.Thread(target=reader,daemon=True);reader_thread.start()
         reader_thread.join()

@@ -25,6 +25,7 @@ class Bridge:
                 archive_sent(self.engine,self.db,self.data,job,self.db.get(item['id']),self.db.receipt(item['id'],'youtube'))
         except Exception as exc:self.db.update_post(item['id'],'youtube',cleanup_warning=str(exc) if isinstance(exc,ValueError) else 'Confirmação pendente; arquivos locais preservados.')
     def describe(self,job):
+        if job.get('state')=='recovered':return {'deleted':True}
         if not job.get('creator_id'):return {}
         try:item=self.db.get(job['creator_id'])
         except ValueError:return {'deleted':True}

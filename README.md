@@ -44,3 +44,9 @@ Variações explícitas para iniciar/retomar (bora timer, liga o timer, dá play
 
 ## Atualização 0.3.4
 Pausa o contador ao reconhecer Clip ChatGPT. Aviso transparente abaixo do timer: Preparando, Clipado somente após concluir o corte, ou erro. Adiciona divulgação SPANKATV às descrições dos próximos envios preservando texto e hashtags, sem duplicar o bloco. Reconhecimento rápido aceita reset/zero; reseta depende da transcrição alternativa. Ganho moderado apenas na transcrição local para falas baixas, sem alterar OBS. Seis testes passaram; reconhecimento com voz real ainda exige conferência. Descrições já publicadas não são alteradas automaticamente.
+## Atualização 0.3.5 — estado atual
+O uso é manual: botões de 30 em 30 segundos até 3 minutos, fonte KICK spanka-tv, edição e fila de revisão. Voz e timer estão desativados. O programa não envia ao YouTube sem revisão e confirmação.
+
+Durante a edição, o detector YuNet local analisa sete quadros da área calibrada da webcam (canto inferior esquerdo na transmissão 16:9). Com rosto em pelo menos quatro amostras, coloca a webcam no painel superior de 600 px e gameplay abaixo em 1320 px, saída 1080x1920. Sem confirmação ou com detector indisponível, preserva o enquadramento configurado. Não usa ChatGPT, créditos ou API de IA para detectar a webcam. Mudanças de posição/tamanho da câmera exigem recalibrar. O renderizador spanka_media.py acompanha o pacote para a atualização funcionar com o Creator instalado.
+
+Verificação: nove testes de pipeline, edição, KICK e HLS passaram; detecção real 7/7 em clipe SPANKATV e 0/7 em fonte sintética sem rosto. Render real de dois segundos conferido em 1080x1920/60 fps. Prévia editorial ainda deve ser assistida antes do envio. Atualizar baixa a versão; feche e abra o programa para aplicar. Prévias antigas não são reeditadas automaticamente.

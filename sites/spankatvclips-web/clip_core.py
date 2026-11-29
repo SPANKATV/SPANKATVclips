@@ -158,7 +158,7 @@ class Engine:
                 if folder.resolve().parent == (self.home/'buffer').resolve():shutil.rmtree(folder,ignore_errors=True)
             if not self.stop_event.is_set():self.stop_event.wait(30)
     def process(self,ident,folder,start,duration,account_id,auto_upload,preset=None,prepared_source=None,source_start=0,creator_item_id=None):
-        import media
+        import spanka_media as media
         try:
             self.journal.update(ident,'rendering',message='Transcrevendo somente o trecho escolhido…',progress=25)
             raw=Path(prepared_source) if prepared_source else folder/'corte.mp4'
@@ -179,6 +179,9 @@ class Engine:
             db=Store(data/'creator.sqlite3')
             import editor_settings
             settings=editor_settings.validate(preset) if preset is not None else editor_settings.load(self.home,db)
+            # Only promote the calibrated camera when a real face persists there.
+            from webcam_layout import select_layout
+            settings,camera_check=select_layout(raw,settings)
             import episode_clips
             titles,cover=episode_clips.clip_headlines(captions,'Gameplay',title)
             title=titles[0]
@@ -186,7 +189,7 @@ class Engine:
                 hashtags=['#SPANKATV','#Gameplay'],tags=['SPANKATV','Gameplay'],
                 format='short' if duration<=180 else 'long',mode='authorized',source_workflow='local',
                 media_rights='user_managed',rights_note='',voice='original',preserve_voice=True,
-                **settings,
+                **settings,webcam_detection=camera_check,
                 translate_captions=False,start=source_start,end=source_start+duration,
                 made_for_kids=False,synthetic_media=False,language='pt-BR',
                 state='rendering',spankatvclips_id=ident,script='',thumbnail_text=cover)

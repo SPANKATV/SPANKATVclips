@@ -52,5 +52,5 @@ def archive_sent(engine,db,data,job,item,receipt):
     if item.get('record_kind')=='item':db.delete_item(item['id'],item['revision'])
     db.update(item['id'],{'state':'uploaded','source_file':None,'output':None,'thumbnail':None,'caption_file':None,'episode_captions':None,'approved_revision':None,'message':'Enviado privado; mídia local removida. Histórico preservado.'})
     db.update_post(item['id'],'youtube',local_cleaned=True,local_cleaned_at=time.time(),local_removed_bytes=removed)
-    engine.journal.update(job['id'],'sent',output=None,message='Enviado privado. Arquivos locais removidos; histórico preservado.')
+    engine.journal.update(job['id'],'sent',output=None,progress=100,url=receipt.get('url') or 'https://www.youtube.com/watch?v='+receipt['remote_id'],message='Enviado privado. Arquivos locais removidos; histórico preservado.')
     return removed

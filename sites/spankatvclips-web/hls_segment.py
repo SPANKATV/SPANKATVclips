@@ -45,9 +45,14 @@ def fetch(info,target,start,duration,media,progress):
     if audio or '.m3u8' not in video.get('url',''):
         vod_import.fetch_section(info,target,start,duration,media,lambda:None,timeout=180);return 0
     headers={**info.get('http_headers',{}),**video.get('http_headers',{})}
-    response=requests.get(video['url'],headers=headers,timeout=25);response.raise_for_status()
-    if len(response.content)>16*1024**2:raise ValueError('Lista do VOD maior que o esperado.')
-    playlist,offset,count=slice_playlist(response.text,response.url,start,duration)
+    snapshot=info.get('_playlist_snapshot')
+    if snapshot:
+        playlist_text,playlist_url=snapshot['text'],snapshot['url']
+    else:
+        response=requests.get(video['url'],headers=headers,timeout=25);response.raise_for_status()
+        if len(response.content)>16*1024**2:raise ValueError('Lista do VOD maior que o esperado.')
+        playlist_text,playlist_url=response.text,response.url
+    playlist,offset,count=slice_playlist(playlist_text,playlist_url,start,duration)
     path=target.with_suffix('.m3u8');path.write_text(playlist,encoding='utf-8')
     progress(f'Obtendo somente {count} segmentos do trecho solicitado…')
     selection=target.with_suffix('.ts')

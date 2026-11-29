@@ -1,7 +1,7 @@
 """SPANKATVclips desktop launcher for the installed Creator workspace."""
 from pathlib import Path
 import sys,os,json,threading,subprocess,time,urllib.request,webbrowser
-VERSION='0.3.4'
+VERSION='0.3.5'
 REPO='SPANKATV/SPANKATVclips'
 BASE='http://localhost:8878'
 def locate():
@@ -37,12 +37,27 @@ class Api:
             return {'message':'Atualização verificada e salva. Feche e abra o aplicativo para aplicar.'}
         except Exception as exc:return {'message':'Não foi possível atualizar: '+str(exc)[:180]}
         finally:self.lock.release()
+    def kick(self):
+        if getattr(self,'tabs',None):self.tabs.show_kick();return {'opened':True}
+        subprocess.Popen([str(self.workspace/'studio/.venv-studio/Scripts/python.exe'),str(self.workspace/'sites/spankatvclips-web/desktop.py'),'--kick-login'],cwd=str(self.workspace),creationflags=subprocess.CREATE_NO_WINDOW)
+        return {'opened':True}
     def browser(self,url):
         if url.startswith('https://id.twitch.tv/') or url.startswith('https://dev.twitch.tv/'):webbrowser.open(url)
 def main():
+    # Separate named locks allow one Studio and one KICK view, never duplicates.
+    import ctypes
+    lock_name='Local\\SPANKATVclips-KICK' if '--kick-login' in sys.argv else 'Local\\SPANKATVclips-Studio'
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    kernel.CreateMutexW.restype=ctypes.c_void_p
+    mutex=kernel.CreateMutexW(None,False,lock_name)
+    if ctypes.get_last_error()==183:return
     import webview
     urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({})))
     workspace=locate();root=workspace/'sites/spankatvclips-web'
+    if '--kick-login' in sys.argv:
+        webview.create_window('SPANKATVclips · KICK · Login e clipes','https://kick.com/spanka-tv',width=1100,height=800,focus=True,easy_drag=False,text_select=True)
+        webview.start(gui='edgechromium',private_mode=False,storage_path=str(Path.home()/'AppData/Local/SPANKATVclips/KickWebView'))
+        return
     staged=root/'update-staged'
     if staged.exists():
         import shutil
@@ -60,9 +75,12 @@ def main():
                 break
             except Exception:time.sleep(.5)
         else:raise RuntimeError('O motor não iniciou. Confira a instalação do Creator.')
-    webview.create_window('SPANKATVclips · Estúdio',BASE+'/?desktop=1',js_api=Api(workspace),width=1180,height=820,min_size=(800,600),background_color='#11160f')
+    api=Api(workspace)
+    window=webview.create_window('SPANKATVclips · Estúdio + KICK',BASE+'/?desktop=1',js_api=api,width=1180,height=820,min_size=(800,600),background_color='#11160f')
+    def ready():
+        (root/'desktop-ready.txt').write_text('Interface estável iniciada; abas nativas desativadas',encoding='utf-8')
     try:
-        webview.start(func=lambda:(root/'desktop-ready.txt').write_text('Janela desktop iniciada',encoding='utf-8'),gui='edgechromium',private_mode=False,storage_path=str(Path.home()/'AppData/Local/SPANKATVclips/WebView'))
+        webview.start(func=ready,gui='edgechromium',private_mode=False,storage_path=str(Path.home()/'AppData/Local/SPANKATVclips/WebView'))
     finally:
         try:
             request=urllib.request.Request(BASE+'/api/shutdown',data=b'{}',headers={'X-Spanka-Token':health['token'],'Origin':BASE,'Content-Type':'application/json'})
@@ -74,3 +92,4 @@ if __name__=='__main__':
         import ctypes,traceback
         (Path(__file__).parent/'desktop-error.log').write_text(traceback.format_exc(),encoding='utf-8')
         ctypes.windll.user32.MessageBoxW(None,str(exc),'SPANKATVclips',16)
+
