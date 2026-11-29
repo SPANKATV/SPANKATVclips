@@ -1,4 +1,4 @@
-# SPANKATVclips — v0.2.0 (prévia)
+# SPANKATVclips — v0.2.1 (prévia)
 
 Aplicativo Windows para comandos de voz, contador flutuante e preparação de gameplay pelo motor do Creator. Não consome créditos de conversa do ChatGPT.
 

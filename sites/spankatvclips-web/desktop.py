@@ -1,7 +1,7 @@
 """SPANKATVclips desktop launcher for the installed Creator workspace."""
 from pathlib import Path
 import sys,os,json,threading,subprocess,time,urllib.request,webbrowser
-VERSION='0.2.0'
+VERSION='0.2.1'
 REPO='SPANKATV/SPANKATVclips'
 BASE='http://localhost:8878'
 def locate():
@@ -61,7 +61,13 @@ def main():
             except Exception:time.sleep(.5)
         else:raise RuntimeError('O motor não iniciou. Confira a instalação do Creator.')
     webview.create_window('SPANKATVclips · Estúdio',BASE+'/?desktop=1',js_api=Api(workspace),width=1180,height=820,min_size=(800,600),background_color='#11160f')
-    webview.start(func=lambda:(root/'desktop-ready.txt').write_text('Janela desktop iniciada',encoding='utf-8'),gui='edgechromium',private_mode=False,storage_path=str(Path.home()/'AppData/Local/SPANKATVclips/WebView'))
+    try:
+        webview.start(func=lambda:(root/'desktop-ready.txt').write_text('Janela desktop iniciada',encoding='utf-8'),gui='edgechromium',private_mode=False,storage_path=str(Path.home()/'AppData/Local/SPANKATVclips/WebView'))
+    finally:
+        try:
+            request=urllib.request.Request(BASE+'/api/shutdown',data=b'{}',headers={'X-Spanka-Token':health['token'],'Origin':BASE,'Content-Type':'application/json'})
+            urllib.request.urlopen(request,timeout=3).close()
+        except Exception:pass
 if __name__=='__main__':
     try:main()
     except Exception as exc:

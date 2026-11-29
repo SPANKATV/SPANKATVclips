@@ -62,6 +62,12 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
     def do_POST(self):
         if not self.valid() or self.headers.get('X-Spanka-Token')!=TOKEN or self.headers.get('Origin') not in (f'http://127.0.0.1:{PORT}',f'http://localhost:{PORT}'):return self.json({'error':'Sessão inválida'},403)
+        if self.path=='/api/shutdown':
+            import threading
+            VOICE.stop.set()
+            if OVERLAY.process is not None and OVERLAY.process.poll() is None:
+                OVERLAY.process.stdin.close()
+            self.json({'ok':True});threading.Thread(target=self.server.shutdown,daemon=True).start();return
         if self.path=='/api/session':
             try:
                 size=int(self.headers.get('Content-Length','0'))
