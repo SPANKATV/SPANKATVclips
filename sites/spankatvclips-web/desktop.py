@@ -1,7 +1,7 @@
 """SPANKATVclips desktop launcher for the installed Creator workspace."""
 from pathlib import Path
 import sys,os,json,threading,subprocess,time,urllib.request,webbrowser
-VERSION='0.3.5'
+VERSION='0.3.6'
 REPO='SPANKATV/SPANKATVclips'
 BASE='http://localhost:8878'
 def locate():
@@ -92,4 +92,5 @@ if __name__=='__main__':
         import ctypes,traceback
         (Path(__file__).parent/'desktop-error.log').write_text(traceback.format_exc(),encoding='utf-8')
         ctypes.windll.user32.MessageBoxW(None,str(exc),'SPANKATVclips',16)
+
 
