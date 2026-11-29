@@ -1,0 +1,37 @@
+"""Use Creator review, account selection and private-upload reservation unchanged."""
+from pathlib import Path
+import math
+from store import Store
+import media
+from private_upload import prepare_private
+from connections import publish_youtube,YouTubeUploadRefused
+class Bridge:
+    def __init__(self,engine,pool,data):self.engine=engine;self.pool=pool;self.data=Path(data);self.db=Store(self.data/'creator.sqlite3')
+    def item(self,job_id):
+        job=next((j for j in self.engine.journal.list() if j['id']==job_id),None)
+        if not job or not job.get('creator_id'):raise ValueError('Aguarde a prévia do editor ficar pronta.')
+        return self.db.get(job['creator_id'])
+    def describe(self,job):
+        if not job.get('creator_id'):return {}
+        item=self.db.get(job['creator_id']);receipt=self.db.receipt(item['id'],'youtube')
+        return {'title':item.get('title'),'description':item.get('description'),'hashtags':item.get('hashtags',[]),'titleOptions':item.get('title_options',[]),'creatorState':item['state'],'revision':item['revision'],'post':({k:receipt.get(k) for k in ('state','remote_id','error','requested_privacy','actual_privacy')} if receipt else None)}
+    def action(self,body):
+        item=self.item(body.get('id'));action=body.get('action');identifier=item['id']
+        if action=='reject':self.db.reject_item(identifier,item['revision']);return {'ok':True}
+        title=str(body.get('title') or item['title']).strip()[:100];description=str(body.get('description') if 'description' in body else item.get('description',''))[:5000]
+        if self.db.receipt(identifier,'youtube'):raise ValueError('Já existe um envio para esta versão. Confira antes de tentar novamente.')
+        if title!=item['title'] or description!=item.get('description',''):
+            item=self.db.update(identifier,{'title':title,'description':description},edit=True,expected=item['revision'])
+        path=self.data/item['output'];thumb=self.data/item['thumbnail'] if item.get('thumbnail') else None
+        if action=='approve':self.db.approve(identifier,item['revision'],media.digest(path));return {'ok':True}
+        if action!='send':raise ValueError('Ação inválida.')
+        account_id=body.get('account_id');self.engine.auth.verify('youtube',account_id);account=self.engine.auth.authorized('youtube',account_id)
+        options=prepare_private(self.db,identifier,item['revision'],account,account_id,path,body.get('reviewed') is True,body.get('consent') is True)
+        def send():
+            try:
+                fresh=self.engine.auth.authorized('youtube',options['account_id'])
+                if fresh['info']['id']!=options['account_id']:raise ValueError('A conta de destino mudou. Nenhum envio iniciado.')
+                publish_youtube(fresh,self.db.get(identifier),path,thumb,'private',lambda **v:self.db.update_post(identifier,'youtube',**v))
+            except YouTubeUploadRefused as exc:self.db.update_post(identifier,'youtube',state='refused',error=str(exc),youtube_reason=exc.reason,youtube_status=exc.status)
+            except Exception as exc:self.db.update_post(identifier,'youtube',state='uncertain',error=str(exc) if isinstance(exc,ValueError) else 'Confira o YouTube antes de reenviar; a resposta foi interrompida.')
+        self.pool.submit(send);return {'ok':True,'queued':True,'privacy':'private'}

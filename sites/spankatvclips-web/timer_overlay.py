@@ -23,11 +23,11 @@ class TimerOverlay:
         self.commands.put(action)
     def run(self):
         import tkinter as tk
-        self.root=tk.Tk();self.root.title('SPANKATVclips · Timer');self.root.resizable(False,False);self.root.attributes('-topmost',True)
-        self.root.configure(bg='#10180e');self.root.geometry('260x100+40+80')
-        tk.Label(self.root,text='SPANKATVclips · GAMEPLAY',bg='#10180e',fg='#c6fa7b',font=('Segoe UI',10,'bold')).pack(pady=(7,0))
-        display=tk.Label(self.root,text='00:00',bg='#10180e',fg='white',font=('Consolas',32,'bold'));display.pack()
-        tk.Label(self.root,text='Arraste para mover · duplo clique oculta',bg='#10180e',fg='#a3b399',font=('Segoe UI',8)).pack()
+        self.root=tk.Tk();self.root.title('SPANKATVclips · Timer');self.root.overrideredirect(True);self.root.attributes('-topmost',True)
+        transparent='#010203';self.root.configure(bg=transparent);self.root.attributes('-transparentcolor',transparent);self.root.geometry('280x85+40+80')
+        canvas=tk.Canvas(self.root,width=280,height=85,bg=transparent,highlightthickness=0);canvas.pack()
+        shadows=[canvas.create_text(140+x,38+y,text='00:00',fill='#101010',font=('Consolas',38,'bold')) for x,y in [(-2,0),(2,0),(0,-2),(0,2)]]
+        digits=canvas.create_text(140,38,text='00:00',fill='#d3ff88',font=('Consolas',38,'bold'))
         watch=Stopwatch();drag={}
         def begin(e):drag.update(x=e.x_root-self.root.winfo_x(),y=e.y_root-self.root.winfo_y())
         def move(e):self.root.geometry(f'+{max(0,e.x_root-drag.get("x",0))}+{max(0,e.y_root-drag.get("y",0))}')
@@ -46,7 +46,8 @@ class TimerOverlay:
                         elif action=='reset':watch.reset()
                         else:watch.start()
             except queue.Empty:pass
-            display.configure(text=watch.text());self.root.after(100,tick)
+            for item in [*shadows,digits]:canvas.itemconfigure(item,text=watch.text())
+            self.root.after(100,tick)
         tick();self.root.mainloop()
 class RemoteTimerOverlay:
     def __init__(self):self.process=None

@@ -156,7 +156,7 @@ class Engine:
                 # The folder is a generated session under our own buffer only.
                 if folder.resolve().parent == (self.home/'buffer').resolve():shutil.rmtree(folder,ignore_errors=True)
             if not self.stop_event.is_set():self.stop_event.wait(30)
-    def process(self,ident,folder,start,duration,account_id,auto_upload):
+    def process(self,ident,folder,start,duration,account_id,auto_upload,preset=None):
         import media
         try:
             self.journal.update(ident,'rendering')
@@ -170,14 +170,19 @@ class Engine:
             from store import Store
             data=PROCESSOR/'data/creator'
             db=Store(data/'creator.sqlite3')
-            item=db.add('item',title=title,title_options=[title],description='Momento da minha live.',
+            import editor_settings
+            settings=editor_settings.validate(preset) if preset is not None else editor_settings.load(self.home,db)
+            import episode_clips
+            titles,cover=episode_clips.clip_headlines(captions,'Gameplay',title)
+            title=titles[0]
+            item=db.add('item',title=title,title_options=titles,description='Momento da minha live.',
                 hashtags=['#SPANKATV','#Gameplay'],tags=['SPANKATV','Gameplay'],
                 format='short' if duration<=180 else 'long',mode='authorized',source_workflow='local',
                 media_rights='user_managed',rights_note='',voice='original',preserve_voice=True,
-                captions=True,caption_font='Arial',caption_color='cyan',caption_panel=False,
-                translate_captions=False,framing='fit',zoom=1.0,start=0,end=duration,
-                made_for_kids=False,synthetic_media=False,language='pt-BR',background_music='',
-                state='rendering',spankatvclips_id=ident,script='',thumbnail_text=title)
+                **settings,
+                translate_captions=False,start=0,end=duration,
+                made_for_kids=False,synthetic_media=False,language='pt-BR',
+                state='rendering',spankatvclips_id=ident,script='',thumbnail_text=cover)
             dest=data/'items'/item['id'];dest.mkdir(parents=True,exist_ok=True)
             source=dest/'source.mp4';shutil.copy2(raw,source)
             relative=source.relative_to(data).as_posix()
@@ -185,7 +190,7 @@ class Engine:
                 'episode_captions':{'start':0,'end':duration,'source_file':relative,'segments':captions}})
             self.journal.update(ident,'rendering',creator_id=item['id'])
             try:
-                result=media.render(item,source,dest,PROCESSOR,lambda text,percent:self.notify(text))
+                result=media.render(media.with_background_music(item,data),source,dest,PROCESSOR,lambda text,percent:self.notify(text))
                 info=media.probe(dest/'output.mp4')
                 if abs(info['duration']-duration)>1 or not info['audio']:raise ValueError('Prévia não passou na conferência técnica.')
                 for key in ('output','thumbnail','caption_file'):

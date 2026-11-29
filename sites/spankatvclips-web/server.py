@@ -6,18 +6,21 @@ import json,secrets,sys,re,os,math
 from urllib.parse import urlparse,parse_qs
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT.parents[1]/'spankatvclips'))
-from core import Engine,concat_list
+from clip_core import Engine,concat_list
 ENGINE=Engine()
 POOL=ThreadPoolExecutor(max_workers=1)
 TOKEN=secrets.token_urlsafe(32)
 from secret_store import save as save_secret,load as load_secret
 SESSION_FILE=ENGINE.home/'twitch-session.credential'
 from native_voice import VoiceListener
-VOICE=VoiceListener(ENGINE)
+
 
 from timer_overlay import RemoteTimerOverlay as TimerOverlay
 OVERLAY=TimerOverlay()
+VOICE=VoiceListener(ENGINE,on_timer=OVERLAY.send)
 PORT=int(os.getenv('SPANKACLIPS_PORT','8878'))
+from creator_bridge import Bridge
+BRIDGE=Bridge(ENGINE,POOL,ROOT.parents[1]/'studio/processor/data/creator')
 def produce(identifier,body):
     folder=ENGINE.clips/identifier;folder.mkdir(exist_ok=True)
     try:
@@ -28,7 +31,7 @@ def produce(identifier,body):
         raw=folder/'trecho.mp4'
         vod_import.fetch_section(info,raw,body['start'],body['end']-body['start'],media,lambda:None,timeout=600)
         concat_list(folder/'partes.txt',[raw])
-        ENGINE.process(identifier,folder,0,body['end']-body['start'],None,False)
+        ENGINE.process(identifier,folder,0,body['end']-body['start'],None,False,body.get('preset'))
     except Exception as exc:
         ENGINE.journal.update(identifier,'error',message=str(exc) if isinstance(exc,ValueError) else 'Não foi possível preparar o trecho. Confira acesso ao VOD e dependências do Creator.')
 class Handler(SimpleHTTPRequestHandler):
@@ -48,9 +51,17 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path=='/api/session':
             if self.headers.get('X-Spanka-Token')!=TOKEN:return self.json({'error':'Sessão inválida'},403)
             return self.json(load_secret(SESSION_FILE))
+        if self.path=='/api/accounts':
+            if self.headers.get('X-Spanka-Token')!=TOKEN:return self.json({'error':'Sessão inválida'},403)
+            return self.json(ENGINE.accounts())
+        if self.path=='/api/editor':
+            if self.headers.get('X-Spanka-Token')!=TOKEN:return self.json({'error':'Sessão inválida'},403)
+            import editor_settings
+            from store import Store
+            return self.json(editor_settings.load(ENGINE.home,Store(ROOT.parents[1]/'studio/processor/data/creator/creator.sqlite3')))
         if self.path=='/api/jobs':
             if self.headers.get('X-Spanka-Token')!=TOKEN:return self.json({'error':'Sessão inválida'},403)
-            return self.json([{'id':c['id'],'requestId':c.get('requestId'),'state':c['state'],'message':c.get('message'),'creatorId':c.get('creator_id')} for c in ENGINE.journal.list()])
+            return self.json([{'id':c['id'],'requestId':c.get('requestId'),'state':c['state'],'message':c.get('message'),'creatorId':c.get('creator_id'),**BRIDGE.describe(c)} for c in ENGINE.journal.list()])
         m=re.fullmatch(r'/api/preview/([a-f0-9]{16})',self.path)
         if m:
             job=next((c for c in ENGINE.journal.list() if c['id']==m[1] and c['state']=='ready'),None)
@@ -62,6 +73,21 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
     def do_POST(self):
         if not self.valid() or self.headers.get('X-Spanka-Token')!=TOKEN or self.headers.get('Origin') not in (f'http://127.0.0.1:{PORT}',f'http://localhost:{PORT}'):return self.json({'error':'Sessão inválida'},403)
+        if self.path=='/api/review':
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<8192:raise ValueError('Pedido inválido')
+                return self.json(BRIDGE.action(json.loads(self.rfile.read(size))))
+            except (ValueError,TypeError,KeyError) as exc:return self.json({'error':str(exc)},400)
+        if self.path=='/api/editor':
+            try:
+                import editor_settings
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<4096:raise ValueError('Opções inválidas')
+                settings=editor_settings.validate(json.loads(self.rfile.read(size)))
+                (ENGINE.home/'editor-settings.json').write_text(json.dumps(settings),encoding='utf-8')
+                return self.json(settings)
+            except (ValueError,TypeError):return self.json({'error':'Opções de edição inválidas'},400)
         if self.path=='/api/shutdown':
             import threading
             VOICE.stop.set()
@@ -93,6 +119,9 @@ class Handler(SimpleHTTPRequestHandler):
             start=float(body['start']);end=float(body['end'])
             if not all(map(math.isfinite,[start,end])) or start<0 or not 5<=end-start<=3600:raise ValueError('Intervalo inválido; permitido entre 5 segundos e uma hora por pedido.')
             body.update(start=start,end=end)
+            import editor_settings
+            from store import Store
+            body['preset']=editor_settings.load(ENGINE.home,Store(ROOT.parents[1]/'studio/processor/data/creator/creator.sqlite3'))
             old=next((c for c in ENGINE.journal.list() if c.get('requestId')==body.get('slug')),None)
             if old:return self.json({'id':old['id']})
             ident=ENGINE.journal.reserve(body['vodUrl'],end,{'requestId':body['slug'],'seconds':end-start})
