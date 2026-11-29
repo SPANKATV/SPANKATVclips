@@ -1,4 +1,4 @@
-const $=id=>document.getElementById(id);let seconds=null,filter='review';let clips=JSON.parse(localStorage.getItem('spanka-clips')||'[]');
+const $=id=>document.getElementById(id);let seconds=null,filter='review';let clips=JSON.parse(localStorage.getItem('spanka-clips')||'[]').filter(c=>c.state!=='rejected'||c.post?.remote_id);localStorage.setItem('spanka-clips',JSON.stringify(clips));
 function toast(text){$('toast').textContent=text;$('toast').hidden=false;setTimeout(()=>$('toast').hidden=true,6500)}
 function tab(name){document.querySelectorAll('.tab').forEach(e=>e.hidden=e.id!==name);document.querySelectorAll('[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===name));$('breadcrumb').textContent=name==='clips'?'Meus clipes':'Estúdio';render()}
 document.querySelectorAll('[data-tab]').forEach(e=>e.onclick=()=>tab(e.dataset.tab));
@@ -184,14 +184,16 @@ async function syncEditor(){
   const data=await r.json();if(!r.ok){c.error=data.error;continue}c.editorId=data.id;c.captureState='editing';c.error='Trecho na fila do editor Creator. A prévia aparecerá aqui.';save();
  }
  const response=await fetch('/api/jobs',{headers:{'X-Spanka-Token':editorToken},cache:'no-store'});if(!response.ok)return;
- for(const job of await response.json()){
+ const serverJobs=await response.json();const activeJobIds=new Set(serverJobs.filter(j=>!j.deleted).map(j=>j.id));clips=clips.filter(c=>!c.editorId||activeJobIds.has(c.editorId));
+ for(const job of serverJobs){
+  if(job.deleted)continue;
   let c=clips.find(c=>c.slug===job.requestId);if(!c&&job.requestId){c={slug:job.requestId,url:'',kind:'gameplay',editorId:job.id,title:job.title||'Gameplay em preparação',state:'review',captureState:'editing',createdAt:Date.now()};clips.unshift(c)}if(!c)continue;
-  c.editorId=job.id;c.vodUrl=job.vodUrl||c.vodUrl;c.start=job.start??c.start;c.end=job.end??c.end;
+  c.hasPreview=job.hasPreview;c.editorId=job.id;c.vodUrl=job.vodUrl||c.vodUrl;c.start=job.start??c.start;c.end=job.end??c.end;
   c.creatorId=job.creatorId;c.description=job.description;c.post=job.post;if(job.post?.state==='uploaded')c.state='sent';c.creatorState=job.creatorState;if(job.creatorState==='rejected')c.state='rejected';c.titleOptions=job.titleOptions;
   if(!c.titleEdited&&job.title)c.title=job.title;
   if(job.state==='ready'){c.captureState='ready';c.previewUrl='/api/preview/'+job.id;c.error=job.message||'Corte pronto. Assista antes de aprovar.';c.creatorId=job.creatorId}
   else if(['error','interrompido'].includes(job.state)){c.captureState='failed';c.error=job.message}
-  else{c.error=job.message||'Na fila do editor…'}
+  else{c.captureState='editing';c.error=job.message||'Na fila…'}
  }
  if(JSON.stringify(clips)!==beforeSync)save();
  }catch{/* Static hosting has no rendering engine; do not claim it is connected. */}finally{editorBusy=false}
@@ -270,3 +272,47 @@ render=function(){renderBeforeOptionalEdit();const visible=clips.filter(c=>c.sta
  const c=visible[i];if(!c.creatorId||!c.editorId||c.captureState!=='ready'||c.post||c.state==='rejected')return;
  const button=document.createElement('button');button.className='secondary';button.textContent='Editar';button.onclick=async()=>{button.disabled=true;try{const r=await fetch('/api/edit-clip',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({id:c.editorId})});const data=await r.json();if(!r.ok)throw Error(data.error||'Falha ao editar');c.captureState='editing';c.state='review';c.error='Aplicando edição opcional…';save()}catch(e){toast(e.message);button.disabled=false}};card.append(button);
 });};
+// One renderer and one classifier for every filter and count.
+render=function(){
+ const Q=SpankaQueueState,totals=Q.counts(clips),list=$('clipList');
+ $('count').textContent=totals.review;$('count').setAttribute('title','Cortes prontos para revisar');
+ const labels={all:'Todos',review:'Para revisar',approved:'Aprovados',pending:'Pendências',sent:'Enviados'};
+ document.querySelectorAll('[data-filter]').forEach(b=>{b.textContent=labels[b.dataset.filter]+' ('+totals[b.dataset.filter]+')';b.classList.toggle('active',filter===b.dataset.filter)});
+ $('queueSummary').textContent=(totals.review+totals.approved)+' vídeo(s) pronto(s) · '+totals.pending+' pendência(s) · '+totals.sent+' enviado(s)';
+ const playing=new Map([...list.querySelectorAll('.clip-card')].map(card=>{const v=card.querySelector('video');return [card.dataset.clipId,v?{time:v.currentTime,playing:!v.paused}:null]}));
+ list.replaceChildren();
+ const visible=Q.select(clips,filter);if(!visible.length){const e=document.createElement('div');e.className='empty-list';e.textContent='Nenhum item neste filtro.';list.append(e)}
+ const button=(label,fn,primary=false)=>{const b=document.createElement('button');b.className=primary?'primary':'secondary';b.textContent=label;b.onclick=fn;return b};
+ for(const c of visible){
+  const state=Q.status(c),card=document.createElement('article');card.className='clip-card';card.dataset.clipId=c.slug;
+  const badge=document.createElement('p');badge.className='micro';badge.textContent=labels[state];card.append(badge);
+  if(state==='sent'){
+   const title=document.createElement('h3');title.textContent=c.title;card.append(title);const note=document.createElement('p');note.className='micro';note.textContent=c.post.local_cleaned?'Arquivos locais removidos. Histórico preservado.':'Enviado privado. Aguardando processamento para limpar os arquivos locais.';card.append(note);
+   const link=document.createElement('a');link.href='https://www.youtube.com/watch?v='+encodeURIComponent(c.post.remote_id);link.target='_blank';link.rel='noopener';link.textContent='Abrir vídeo privado no YouTube ↗';card.append(link);list.append(card);continue;
+  }
+  if(Q.playable(c)){
+   if(c.kind==='gameplay'){
+    const v=document.createElement('video');v.src=c.previewUrl;v.controls=true;v.preload='metadata';v.playsInline=true;v.style.cssText='width:100%;max-height:65vh;object-fit:contain;background:#000';const old=playing.get(c.slug);if(old){v.onloadedmetadata=()=>{v.currentTime=Math.min(old.time,v.duration||old.time);if(old.playing)v.play().catch(()=>{})}}card.append(v);
+   }else{const frame=document.createElement('iframe');frame.src='https://clips.twitch.tv/embed?clip='+encodeURIComponent(c.slug)+'&parent='+encodeURIComponent(location.hostname)+'&autoplay=false';frame.allowFullscreen=true;frame.title=c.title;card.append(frame)}
+  }
+  const input=document.createElement('input');input.value=c.title||'Corte do VOD';input.setAttribute('aria-label','Título do corte');input.onchange=()=>{c.title=input.value;c.titleEdited=true;save()};card.append(input);
+  const message=c.post?.error||c.error;if(message){const p=document.createElement('p');p.className='micro';p.textContent=message;card.append(p)}
+  const actions=document.createElement('div');actions.className='actions';card.append(actions);
+  if(state==='review'||state==='approved'){
+   if(c.creatorId){
+    if(state==='review')actions.append(button('Aprovar',async()=>{try{await reviewAction(c,'approve');c.state='approved';c.creatorState='approved';save()}catch(e){toast(e.message)}},true));
+    actions.append(button('Editar',async()=>{try{const r=await fetch('/api/edit-clip',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({id:c.editorId})});const d=await r.json();if(!r.ok)throw Error(d.error);c.captureState='editing';c.creatorState='rendering';c.state='review';c.error='Aplicando edição opcional…';save()}catch(e){toast(e.message)}}));
+    actions.append(button('Enviar privado',()=>openPrivateDialog(c),true));
+   }else if(state==='review')actions.append(button('Aprovar',()=>{c.state='approved';save()},true));
+  }
+  if(!c.post){
+   const reject=button('Reprovar',async()=>{reject.disabled=true;const video=card.querySelector('video');if(video){video.pause();video.removeAttribute('src');video.load()}try{if(c.creatorId)await reviewAction(c,'reject');clips=clips.filter(x=>x.slug!==c.slug);save()}catch(e){toast(e.message);reject.disabled=false}});reject.disabled=['editing','processing','locating_vod'].includes(c.captureState);actions.append(reject);
+  }
+  if(state==='pending'&&c.captureState==='failed'&&c.vodUrl&&Number.isFinite(c.start)&&Number.isFinite(c.end)&&!c.post){actions.append(button('Tentar novamente',async()=>{try{const r=await fetch('/api/gameplay',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({slug:c.slug,vodUrl:c.vodUrl,start:c.start,end:c.end,retry:true})});const d=await r.json();if(!r.ok)throw Error(d.error);c.editorId=d.id;c.captureState='editing';c.error='Retomando corte…';save()}catch(e){toast(e.message)}}))}
+  list.append(card);
+ }
+};
+async function openPrivateDialog(c){
+ try{const r=await fetch('/api/accounts',{headers:{'X-Spanka-Token':editorToken}});const accounts=await r.json();if(!accounts.length)return toast('Conecte seu canal YouTube no Creator.');sendingClip=c;$('sendTitle').textContent=c.title;$('sendDescription').value=c.description||'';$('sendAccount').replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent='Escolha o canal';$('sendAccount').append(empty);for(const a of accounts){const o=document.createElement('option');o.value=a.id;o.textContent=(a.title||a.name||a.id)+' · '+a.id;$('sendAccount').append(o)}$('sendReviewed').checked=false;$('sendConsent').checked=false;$('sendDialog').showModal()}catch(e){toast(e.message)}
+}
+render();

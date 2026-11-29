@@ -3,7 +3,7 @@ from pathlib import Path
 import queue,threading,time,tempfile,wave,os
 from timer_commands import timer_action,grammar as timer_grammar
 class VoiceListener:
-    def __init__(self,engine,on_timer=None):self.engine=engine;self.on_timer=on_timer;self.events=[];self.lock=threading.Lock();self.status='Iniciando microfone…';self.sequence=0;self.last={};self.fast_timer=False;self.fast_status='';self.stop=threading.Event()
+    def __init__(self,engine,on_timer=None):self.engine=engine;self.on_timer=on_timer;self.events=[];self.lock=threading.Lock();self.status='Iniciando microfone…';self.sequence=0;self.last={};self.fast_timer=False;self.fast_status='';self.input_name='';self.stop=threading.Event()
     def start(self):threading.Thread(target=self.run,daemon=True).start()
     def push(self,text,stamp,fast=False):
         text=text.strip()
@@ -21,9 +21,17 @@ class VoiceListener:
         with self.lock:
             self.sequence+=1;self.events.append({'id':self.sequence,'text':text,'timestamp':stamp*1000,'timerHandled':handled,'detectedAt':now*1000});self.events=self.events[-100:]
     def snapshot(self,after):
-        with self.lock:return {'status':self.status,'fastTimer':self.fast_status,'events':[e for e in self.events if e['id']>after]}
+        with self.lock:return {'status':self.status,'fastTimer':self.fast_status,'microphone':self.input_name,'events':[e for e in self.events if e['id']>after]}
     def run(self):
         import sounddevice as sd,numpy as np
+        devices=sd.query_devices();apis=sd.query_hostapis()
+        candidates=[(i,d) for i,d in enumerate(devices) if d['max_input_channels']>0 and 'microfone' in d['name'].lower() and 'usb audio device' in d['name'].lower() and not any(x in d['name'].lower() for x in ('stereo','mixagem','cable','virtual'))]
+        candidates.sort(key=lambda pair:0 if apis[pair[1]['hostapi']]['name']=='MME' else 1)
+        device=None
+        for index,info in candidates:
+            try:sd.check_input_settings(device=index,channels=1,dtype='int16',samplerate=16000);device=index;self.input_name=info['name'];break
+            except Exception:continue
+        if device is None:self.status='Microfone USB não encontrado. Nenhuma entrada de áudio do sistema foi usada.';return
         chunks=queue.Queue(maxsize=100);fast_chunks=queue.Queue(maxsize=30);rate=16000
         def fast_worker():
             try:
@@ -63,7 +71,7 @@ class VoiceListener:
         try:
             self.status='Carregando reconhecimento local…'
             # Load once; only one local ASR model is used for voice and editing.
-            with sd.InputStream(samplerate=rate,channels=1,dtype='int16',blocksize=rate//5,callback=callback):
+            with sd.InputStream(device=device,samplerate=rate,channels=1,dtype='int16',blocksize=rate//5,callback=callback):
                 pending=[];begin=None;silent=0
                 while not self.stop.is_set():
                     try:part,stamp=chunks.get(timeout=1)
@@ -73,7 +81,7 @@ class VoiceListener:
                     silent=silent+1 if np.abs(part.astype('float32')).mean()<90 else 0
                     if len(pending)<6 or (silent<3 and len(pending)<60):continue
                     samples=np.concatenate(pending);pending=pending[-2:]
-                    if np.abs(samples.astype('float32')).mean()<90:begin=stamp-.2;self.status='Ouvindo pelo microfone padrão';continue
+                    if np.abs(samples.astype('float32')).mean()<90:begin=stamp-.2;self.status='Ouvindo: '+self.input_name;continue
                     path=None
                     try:
                         fd,path=tempfile.mkstemp(prefix='spanka-voz-',suffix='.wav');os.close(fd)
@@ -84,7 +92,7 @@ class VoiceListener:
                             if command_index and 'clip' in words[command_index-1]['text'].lower():command_index-=1
                             words=words[command_index:]
                         self.push(' '.join(w['text'] for w in words),begin+(words[0]['start'] if words else 0))
-                        self.status='Ouvindo pelo microfone padrão'
+                        self.status='Ouvindo: '+self.input_name
                     finally:
                         if path:Path(path).unlink(missing_ok=True)
                     begin=stamp-.2

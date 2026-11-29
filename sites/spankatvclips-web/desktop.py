@@ -1,7 +1,7 @@
 """SPANKATVclips desktop launcher for the installed Creator workspace."""
 from pathlib import Path
 import sys,os,json,threading,subprocess,time,urllib.request,webbrowser
-VERSION='0.3.1'
+VERSION='0.3.2'
 REPO='SPANKATV/SPANKATVclips'
 BASE='http://localhost:8878'
 def locate():

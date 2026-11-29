@@ -1,4 +1,4 @@
-# SPANKATVclips v0.3.1
+# SPANKATVclips v0.3.2
 
 Complemento desktop do Creator para marcar e recortar trechos de VOD por voz ou manualmente. Não depende dos créditos da conversa do ChatGPT.
 
@@ -31,3 +31,10 @@ Reconhecimento de voz não é perfeito nem sem atraso. O modo rápido PT/EN usa 
 
 ## Próximo chat
 Leia este arquivo e os módulos em sites/spankatvclips-web. Preserve dados/contas em spankatvclips/dados e studio/processor/data/creator. Não amplie a gramática do Timer: o usuário rejeitou sinônimos numerosos por disparos acidentais. Não reative captura contínua de vídeo. Edição é opcional. Não declare postagem ou qualidade editorial sem confirmação real.
+
+## Atualização 0.3.2
+Todos, Para revisar, Aprovados, Pendências e Enviados usam a mesma classificação e contagem. Preparações/erros não contam como vídeos prontos. Itens duplicados pelo mesmo identificador são contados uma vez. Reprovados são removidos de todos os filtros e seus arquivos exclusivos são apagados; não há aba Reprovados.
+
+Após o YouTube confirmar o ID, privacidade privada e processamento concluído, os arquivos exclusivos locais são removidos. Mantém-se somente o registro de envio e os dados de identificação do trecho para evitar repetição. Arquivos compartilhados com outros cortes são preservados. Se a confirmação estiver pendente ou falhar, as mídias permanecem. A checagem é retomada quando o aplicativo estiver aberto. A limpeza pós-envio foi validada em teste isolado, sem postagem real.
+
+Microfone: nesta instalação a captura está fixada no Microfone USB Audio Device (entrada física mono 16 kHz). Não escolhe Mixagem estéreo, cabos virtuais ou áudio de saída. Se o USB não estiver disponível, mostra erro em vez de trocar silenciosamente para outra entrada. Vazamento acústico/elétrico do fone ainda pode entrar pelo próprio microfone.

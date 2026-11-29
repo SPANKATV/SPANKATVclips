@@ -19,7 +19,7 @@ class BridgeTests(unittest.TestCase):
     def submit(self,fn):fn()
    bridge=Bridge(Engine(),Pool(),data)
    body={'id':'job','action':'send','account_id':'channel','reviewed':True,'consent':True,'privacy':'public'}
-   with patch('creator_bridge.publish_youtube') as upload:
+   with patch('creator_bridge.publish_youtube') as upload,patch('creator_bridge.youtube_status',side_effect=ValueError('TEST-OFFLINE')):
     with self.assertRaises(ValueError):bridge.action({**body,'reviewed':False})
     self.assertEqual(upload.call_count,0)
     def posted(account,item,path,thumbnail,privacy,receipt):

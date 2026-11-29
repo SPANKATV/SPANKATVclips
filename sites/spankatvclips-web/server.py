@@ -63,7 +63,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.json(editor_settings.load(ENGINE.home,Store(ROOT.parents[1]/'studio/processor/data/creator/creator.sqlite3')))
         if self.path=='/api/jobs':
             if self.headers.get('X-Spanka-Token')!=TOKEN:return self.json({'error':'Sessão inválida'},403)
-            return self.json([{'id':c['id'],'requestId':c.get('requestId'),'state':c['state'],'message':c.get('message'),'creatorId':c.get('creator_id'),'vodUrl':c.get('vodUrl'),'start':c.get('start'),'end':c.get('end'),'edited':bool(c.get('edited')),**BRIDGE.describe(c)} for c in ENGINE.journal.list()])
+            return self.json([{'id':c['id'],'requestId':c.get('requestId'),'state':c['state'],'message':c.get('message'),'creatorId':c.get('creator_id'),'hasPreview':bool(c.get('output') and Path(c['output']).is_file()),'vodUrl':c.get('vodUrl'),'start':c.get('start'),'end':c.get('end'),'edited':bool(c.get('edited')),**BRIDGE.describe(c)} for c in ENGINE.journal.list()])
         m=re.fullmatch(r'/api/preview/([a-f0-9]{16})',urlparse(self.path).path)
         if m:
             job=next((c for c in ENGINE.journal.list() if c['id']==m[1] and c.get('output')),None)
