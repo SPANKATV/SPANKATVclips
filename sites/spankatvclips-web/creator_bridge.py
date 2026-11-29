@@ -17,6 +17,7 @@ class Bridge:
         return {'title':item.get('title'),'description':item.get('description'),'hashtags':item.get('hashtags',[]),'titleOptions':item.get('title_options',[]),'creatorState':item['state'],'revision':item['revision'],'post':({k:receipt.get(k) for k in ('state','remote_id','error','requested_privacy','actual_privacy')} if receipt else None)}
     def action(self,body):
         item=self.item(body.get('id'));action=body.get('action');identifier=item['id']
+        if action=='restore':self.db.restore_rejected(identifier,item['revision']);return {'ok':True}
         if action=='reject':self.db.reject_item(identifier,item['revision']);return {'ok':True}
         title=str(body.get('title') or item['title']).strip()[:100];description=str(body.get('description') if 'description' in body else item.get('description',''))[:5000]
         if self.db.receipt(identifier,'youtube'):raise ValueError('Já existe um envio para esta versão. Confira antes de tentar novamente.')

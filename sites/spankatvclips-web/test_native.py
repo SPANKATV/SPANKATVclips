@@ -6,6 +6,8 @@ from native_voice import VoiceListener,timer_action
 class Tests(unittest.TestCase):
  def test_clock(self):
   now=[0];w=Stopwatch(lambda:now[0]);w.start();now[0]=185;self.assertEqual(w.text(),'03:05');w.pause();now[0]=200;self.assertEqual(w.text(),'03:05');w.start();now[0]=210;self.assertEqual(w.text(),'03:15');w.reset();self.assertEqual(w.text(),'00:00')
+ def test_aliases(self):
+  for phrase,action in [('grava','start'),('rec','start'),('Timer!','start'),('time','start'),('taimer','start'),('pause','pause'),('pausa','pause'),('pausou','pause'),('parou','pause'),('para de grava','pause'),('para de gravar','pause'),('stop','pause'),('não apaga o timer',None),('vou ligar o timer depois',None),('liga o contador',None),('o meu time ganhou',None),('contador',None),('apagar',None)]:self.assertEqual(timer_action(phrase),action,phrase)
  def test_direct_timer(self):
   actions=[];v=VoiceListener(None,on_timer=actions.append);v.push('Timer!',100);self.assertEqual(actions,['start']);self.assertTrue(v.events[-1]['timerHandled']);v.push('pausa',101);v.push('play',102);v.push('deleta',103);self.assertEqual(actions,['start','pause','start','delete']);self.assertIsNone(timer_action('eu vou falar timer depois'))
  def test_command_dedup_and_timer(self):

@@ -1,10 +1,7 @@
 """Short rolling microphone audio, local ASR. Never records live video."""
 from pathlib import Path
 import queue,threading,time,tempfile,wave,os
-def timer_action(text):
-    import unicodedata,re
-    n=unicodedata.normalize('NFD',text.lower());n=''.join(c for c in n if not unicodedata.combining(c));n=re.sub(r'[^a-z ]',' ',n);n=' '.join(n.split())
-    return {'timer':'start','taimer':'start','start timer':'start','pause timer':'pause','stop timer':'pause','reset timer':'reset','delete':'delete','delete a':'delete','contador':'start','cronometro':'start','iniciar contador':'start','inicia contador':'start','iniciar cronometro':'start','comecar contador':'start','parar contador':'pause','pausar contador':'pause','continuar contador':'start','zerar contador':'reset','apagar contador':'delete','excluir contador':'delete','iniciar timer':'start','inicia timer':'start','pausa':'pause','pause':'pause','parar timer':'pause','pausar timer':'pause','play':'start','continuar timer':'start','deleta':'delete','zerar timer':'reset','zera timer':'reset','esconder timer':'hide'}.get(n)
+from timer_commands import timer_action,grammar as timer_grammar
 class VoiceListener:
     def __init__(self,engine,on_timer=None):self.engine=engine;self.on_timer=on_timer;self.events=[];self.lock=threading.Lock();self.status='Iniciando microfone…';self.sequence=0;self.last={};self.fast_timer=False;self.fast_status='';self.stop=threading.Event()
     def start(self):threading.Thread(target=self.run,daemon=True).start()
@@ -34,10 +31,12 @@ class VoiceListener:
                 vosk.SetLogLevel(-1)
                 model_path=Path(__file__).resolve().parents[2]/'studio/processor/data/models/vosk-model-small-pt-0.3'
                 model=vosk.Model(str(model_path))
-                grammar=['timer','taimer','contador','cronômetro','iniciar contador','iniciar cronômetro','começar contador','pausa','pause','play','deleta','parar contador','pausar contador','continuar contador','zerar contador','apagar contador','excluir contador','parar timer','zerar timer','continuar timer','[unk]']
+                grammar=[phrase for phrase in timer_grammar() if phrase=='[unk]' or all(model.vosk_model_find_word(word)>=0 for word in phrase.split())]
                 recognizer=vosk.KaldiRecognizer(model,rate,json.dumps(grammar,ensure_ascii=False))
                 english=vosk.Model(str(model_path.parent/'vosk-model-small-en-us-0.15'))
-                en_recognizer=vosk.KaldiRecognizer(english,rate,json.dumps(['timer','start timer','pause','play','delete','stop timer','reset timer','[unk]']))
+                english_starts=('start ','resume ','continue ','play ','pause ','stop ','hold ','freeze ','delete ','remove ','clear ','cancel ','close ','hide ','dismiss ','reset ','restart ')
+                english_grammar=[phrase for phrase in timer_grammar() if (phrase in ('timer','time','rec','play','pause','stop','delete','[unk]') or phrase.startswith(english_starts)) and (phrase=='[unk]' or all(english.vosk_model_find_word(word)>=0 for word in phrase.split()))]
+                en_recognizer=vosk.KaldiRecognizer(english,rate,json.dumps(english_grammar))
                 self.fast_timer=True;self.fast_status='Reconhecimento rápido PT/EN ativo'
                 states=[{'rec':recognizer,'previous':'','stable':0,'fired':False},{'rec':en_recognizer,'previous':'','stable':0,'fired':False}]
                 while not self.stop.is_set():
@@ -52,7 +51,7 @@ class VoiceListener:
                         else:
                             text=json.loads(recognizer.PartialResult()).get('partial','')
                             state['stable']=state['stable']+1 if text==state['previous'] else 0;state['previous']=text
-                            if not state['fired'] and state['stable']>=2 and timer_action(text)=='start':self.push(text,stamp,fast=True);state['fired']=True
+                            # Wait for a complete utterance; partial words must never activate the timer.
             except Exception as exc:self.fast_timer=False;self.fast_status='Reconhecimento rápido indisponível; usando transcrição: '+str(exc)[:80]
         threading.Thread(target=fast_worker,daemon=True).start()
         def callback(data,frames,timing,status):

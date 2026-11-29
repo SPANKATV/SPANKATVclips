@@ -1,4 +1,4 @@
-const $=id=>document.getElementById(id);let seconds=60,filter='review';let clips=JSON.parse(localStorage.getItem('spanka-clips')||'[]');
+const $=id=>document.getElementById(id);let seconds=null,filter='review';let clips=JSON.parse(localStorage.getItem('spanka-clips')||'[]');
 function toast(text){$('toast').textContent=text;$('toast').hidden=false;setTimeout(()=>$('toast').hidden=true,6500)}
 function tab(name){document.querySelectorAll('.tab').forEach(e=>e.hidden=e.id!==name);document.querySelectorAll('[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===name));$('breadcrumb').textContent=name==='clips'?'Meus clipes':'Estúdio';render()}
 document.querySelectorAll('[data-tab]').forEach(e=>e.onclick=()=>tab(e.dataset.tab));
@@ -21,11 +21,11 @@ function command(text){
  const parts=[...n.matchAll(/(\d+(?:[.,]\d+)?)\s*(segundos?|minutos?|seg\b|min\b)/g)];
  if(!parts.length)return toast('Diga também a duração do corte. Nenhum tempo foi escolhido por você ainda.');
  const duration=parts.reduce((sum,m)=>sum+Number(m[1].replace(',','.'))*(m[2].startsWith('min')?60:1),0);
- if(/gameplay/.test(n)){if(duration<5)return toast('Diga uma duração de pelo menos 5 segundos.');queueGameplay(duration);return;}
- if(duration<5||duration>60)return toast('Você pediu '+duration+' segundos. O clipe nativo da Twitch aceita de 5 a 60 segundos; não alterei seu pedido.');
- seconds=duration;toast('Seu pedido: '+seconds+' segundos. Enviando à Twitch…');$('create').click();
+ if(duration<5||duration>3600)return toast('Você pediu '+duration+' segundos. O editor aceita entre 5 segundos e uma hora por pedido; seu tempo não foi alterado.');
+ seconds=duration;queueGameplay(duration);
 }
-$('runCommand').onclick=()=>command($('command').value);
+function manualCut(){const duration=Number($('command').value);if(!$('command').value.trim()||!Number.isInteger(duration)||duration<5||duration>3600)return toast('Informe de 5 a 3600 segundos.');seconds=duration;queueGameplay(duration)}
+$('command').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();manualCut()}};
 let recognition,voiceRetry,voiceBlocked=false,speechStartedAt=null;
 function startListening(){
  const API=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -109,7 +109,7 @@ if(!new URLSearchParams(location.search).has('desktop'))startListening();
 document.addEventListener('pointerdown',()=>{if(!recognition&&!new URLSearchParams(location.search).has('desktop')){voiceBlocked=false;clearTimeout(voiceRetry);startListening()}},{once:true});
 
 // Gameplay stopwatch: speech commands do not create or upload clips.
-let timerElapsed=0,timerStarted=null;
+let timerElapsed=0,timerStarted=null,timerAliases={grava:'start',rec:'start',timer:'start',time:'start',taimer:'start',pause:'pause',pausa:'pause',pausou:'pause',parou:'pause','para de grava':'pause','para de gravar':'pause',stop:'pause',play:'start',deleta:'delete',delete:'delete'};
 function drawTimer(){
  const total=Math.floor((timerElapsed+(timerStarted===null?0:performance.now()-timerStarted))/1000);
  const h=Math.floor(total/3600),m=Math.floor(total/60)%60,sec=total%60;
@@ -117,17 +117,13 @@ function drawTimer(){
  $('timerStatus').textContent=timerStarted===null?'Pausado':'Contando';
 }
 function handleTimerCommand(text){
- const n=text.trim().replace(/[.,!?;:]/g,'').replace(/\s+/g,' ');
- if(/^(pausa|pause|play|deleta)$/.test(n)){const action=n==='deleta'?'delete':n==='play'?'start':'pause';sendTimerOverlay(action);if(action==='delete'){timerElapsed=0;timerStarted=null;$('gameTimer').hidden=true}else if(action==='pause'){if(timerStarted!==null){timerElapsed+=performance.now()-timerStarted;timerStarted=null}}else{$('gameTimer').hidden=false;if(timerStarted===null)timerStarted=performance.now()}drawTimer();return true}
- if(/\b(nao|nunca)\b/.test(n))return false;
- if(!/^(?:(?:chat\s*gpt|clip\s*chat\s*gpt)\s+)?(?:(?:iniciar|inicia|comecar|comeca|ligar|liga|parar|para|pausar|pausa|continuar|continua|retomar|retoma|zerar|zera|reiniciar|reinicia|esconder|esconde)\s+(?:o\s+)?)?(?:timer|taimer|cronometro)$/.test(n))return false;
- const overlayAction=/esconder|esconde/.test(n)?'hide':/zerar|zera|reiniciar|reinicia/.test(n)?'reset':/parar|para\b|pausar|pausa/.test(n)?'pause':'start';
- sendTimerOverlay(overlayAction);
- if(/esconder|esconde/.test(n)){$('gameTimer').hidden=true;return true}
- $('gameTimer').hidden=false;
- if(/zerar|zera|reiniciar|reinicia/.test(n)){timerElapsed=0;timerStarted=performance.now()}
- else if(/parar|para\b|pausar|pausa/.test(n)){if(timerStarted!==null){timerElapsed+=performance.now()-timerStarted;timerStarted=null}}
- else if(timerStarted===null)timerStarted=performance.now();
+ if(/\d/.test(text))return false;
+ const n=text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z ]/g,' ').trim().replace(/\s+/g,' ');
+ const action=timerAliases[n];if(!action)return false;
+ sendTimerOverlay(action);
+ if(action==='delete'){timerElapsed=0;timerStarted=null;$('gameTimer').hidden=true}
+ else if(action==='pause'){if(timerStarted!==null){timerElapsed+=performance.now()-timerStarted;timerStarted=null}}
+ else{$('gameTimer').hidden=false;if(timerStarted===null)timerStarted=performance.now()}
  drawTimer();return true;
 }
 setInterval(drawTimer,250);
@@ -189,11 +185,12 @@ async function syncEditor(){
  }
  const response=await fetch('/api/jobs',{headers:{'X-Spanka-Token':editorToken},cache:'no-store'});if(!response.ok)return;
  for(const job of await response.json()){
-  const c=clips.find(c=>c.slug===job.requestId);if(!c)continue;
-  c.creatorId=job.creatorId;c.description=job.description;c.post=job.post;c.creatorState=job.creatorState;c.titleOptions=job.titleOptions;
+  let c=clips.find(c=>c.slug===job.requestId);if(!c&&job.requestId){c={slug:job.requestId,url:'',kind:'gameplay',editorId:job.id,title:job.title||'Gameplay em preparação',state:'review',captureState:'editing',createdAt:Date.now()};clips.unshift(c)}if(!c)continue;
+  c.editorId=job.id;c.vodUrl=job.vodUrl||c.vodUrl;c.start=job.start??c.start;c.end=job.end??c.end;
+  c.creatorId=job.creatorId;c.description=job.description;c.post=job.post;if(job.post?.state==='uploaded')c.state='sent';c.creatorState=job.creatorState;if(job.creatorState==='rejected')c.state='rejected';c.titleOptions=job.titleOptions;
   if(!c.titleEdited&&job.title)c.title=job.title;
-  if(job.state==='ready'){c.captureState='ready';c.previewUrl='/api/preview/'+job.id;c.error='Prévia pronta. Assista antes de aprovar.';c.creatorId=job.creatorId}
-  else if(job.state==='error'){c.captureState='failed';c.error=job.message}
+  if(job.state==='ready'){c.captureState='ready';c.previewUrl='/api/preview/'+job.id;c.error=job.message||'Corte pronto. Assista antes de aprovar.';c.creatorId=job.creatorId}
+  else if(['error','interrompido'].includes(job.state)){c.captureState='failed';c.error=job.message}
   else{c.error=job.message||'Na fila do editor…'}
  }
  if(JSON.stringify(clips)!==beforeSync)save();
@@ -220,7 +217,7 @@ $('updateApp').onclick=async()=>{
 let voiceCursor=0,nativeVoicePolling=false;
 async function desktopSession(){
  try{
-  const h=await fetch('/api/engine',{cache:'no-store'});const health=await h.json();editorToken=health.token;
+  const h=await fetch('/api/engine',{cache:'no-store'});const health=await h.json();editorToken=health.token;timerAliases=health.timerCommands||{};
   const headers={'X-Spanka-Token':editorToken};
   if(twitchToken){await fetch('/api/session',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({token:twitchToken})})}
   else{const r=await fetch('/api/session',{headers,cache:'no-store'});const session=await r.json();if(session.token){twitchToken=session.token;sessionStorage.setItem('spanka-twitch-token',twitchToken);connectionState();monitorLive()}}
@@ -251,9 +248,25 @@ const renderWithEditor=render;
 render=function(){renderWithEditor();const visible=clips.filter(c=>c.state===filter);[...$('clipList').querySelectorAll('.clip-card')].forEach((card,i)=>{
  const c=visible[i];if(!c.creatorId||!c.editorId)return;
  for(const b of card.querySelectorAll('button')){
-  if(b.textContent==='Aprovar'||b.textContent==='Reprovar'){const action=b.textContent==='Aprovar'?'approve':'reject';b.onclick=async()=>{b.disabled=true;try{await reviewAction(c,action);c.state=action==='approve'?'approved':'rejected';save()}catch(e){toast(e.message);b.disabled=false}}}
+  if(['Aprovar','Reprovar','Voltar à revisão'].includes(b.textContent)){const action=b.textContent==='Aprovar'?'approve':b.textContent==='Reprovar'?'reject':'restore';b.onclick=async()=>{b.disabled=true;try{await reviewAction(c,action);c.state=action==='approve'?'approved':action==='reject'?'rejected':'review';save()}catch(e){toast(e.message);b.disabled=false}}}
  }
+ if(c.state==='rejected')return;
  if(c.post){const p=document.createElement('p');p.className='micro';p.textContent='YouTube: '+(c.post.state||'na fila')+(c.post.error?' · '+c.post.error:'');card.append(p);return}
  const b=document.createElement('button');b.className='primary';b.textContent='Revisar e enviar privado';b.onclick=async()=>{try{const r=await fetch('/api/accounts',{headers:{'X-Spanka-Token':editorToken}});const accounts=await r.json();if(!Array.isArray(accounts)||!accounts.length)return toast('Conecte sua conta YouTube no Creator. Os canais existentes serão usados aqui.');sendingClip=c;$('sendTitle').textContent=c.title;$('sendDescription').value=c.description||'';$('sendAccount').replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent='Escolha o canal';$('sendAccount').append(empty);for(const a of accounts){const o=document.createElement('option');o.value=a.id;o.textContent=(a.title||a.name||a.channel_title||a.id)+' · '+a.id;$('sendAccount').append(o)}$('sendReviewed').checked=false;$('sendConsent').checked=false;$('sendDialog').showModal()}catch(e){toast(e.message)}};card.append(b);
 });};
-$('confirmPrivate').onclick=async()=>{if(!sendingClip)return;if(!$('sendAccount').value||!$('sendReviewed').checked||!$('sendConsent').checked)return toast('Escolha o canal e confirme a revisão e o envio.');$('confirmPrivate').disabled=true;try{await reviewAction(sendingClip,'send',{account_id:$('sendAccount').value,description:$('sendDescription').value,reviewed:true,consent:true});sendingClip.post={state:'queued'};save();$('sendDialog').close();toast('Envio privado na fila do Creator. Aguarde a confirmação do YouTube.')}catch(e){toast(e.message)}finally{$('confirmPrivate').disabled=false}};
+$('confirmPrivate').onclick=async()=>{if(!sendingClip)return;if(!$('sendAccount').value||!$('sendReviewed').checked||!$('sendConsent').checked)return toast('Escolha o canal e confirme a revisão e o envio.');$('confirmPrivate').disabled=true;try{await reviewAction(sendingClip,'send',{account_id:$('sendAccount').value,description:$('sendDescription').value,reviewed:true,consent:true});sendingClip.post={state:'queued'};sendingClip.state='approved';save();$('sendDialog').close();toast('Envio privado na fila do Creator. Aguarde a confirmação do YouTube.')}catch(e){toast(e.message)}finally{$('confirmPrivate').disabled=false}};
+
+const renderBeforeRetry=render;
+render=function(){renderBeforeRetry();const visible=clips.filter(c=>c.state===filter);[...$('clipList').querySelectorAll('.clip-card')].forEach((card,i)=>{
+ const c=visible[i];if(c.kind!=='gameplay'||c.captureState!=='failed'||!c.vodUrl||!Number.isFinite(c.start)||!Number.isFinite(c.end))return;
+ const retry=document.createElement('button');retry.className='secondary';retry.textContent='Tentar preparar novamente';retry.onclick=async()=>{retry.disabled=true;try{const r=await fetch('/api/gameplay',{method:'POST',headers:{'Content-Type':'application/json','X-Spanka-Token':editorToken},body:JSON.stringify({slug:c.slug,vodUrl:c.vodUrl,start:c.start,end:c.end,retry:true})});const data=await r.json();if(!r.ok)throw Error(data.error||'Falha ao retomar');c.editorId=data.id;c.captureState='editing';c.error='Retomando preparação…';save()}catch(e){toast(e.message);retry.disabled=false}};card.append(retry);
+});};
+
+// All voice cuts now use the same VOD → Creator preview path.
+$('create').onclick=manualCut;
+
+const renderBeforeOptionalEdit=render;
+render=function(){renderBeforeOptionalEdit();const visible=clips.filter(c=>c.state===filter);[...$('clipList').querySelectorAll('.clip-card')].forEach((card,i)=>{
+ const c=visible[i];if(!c.creatorId||!c.editorId||c.captureState!=='ready'||c.post||c.state==='rejected')return;
+ const button=document.createElement('button');button.className='secondary';button.textContent='Editar';button.onclick=async()=>{button.disabled=true;try{const r=await fetch('/api/edit-clip',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({id:c.editorId})});const data=await r.json();if(!r.ok)throw Error(data.error||'Falha ao editar');c.captureState='editing';c.state='review';c.error='Aplicando edição opcional…';save()}catch(e){toast(e.message);button.disabled=false}};card.append(button);
+});};

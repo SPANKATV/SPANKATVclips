@@ -8,7 +8,7 @@ HERE=Path(__file__).resolve().parent
 WORKSPACE=HERE.parent
 CREATOR=WORKSPACE/'studio/creator'
 PROCESSOR=WORKSPACE/'studio/processor'
-sys.path[:0]=[str(CREATOR),str(PROCESSOR)]
+sys.path[:0]=[str(CREATOR),str(PROCESSOR),str(WORKSPACE/'spankatvclips')]
 from voice_commands import commands
 
 def interval(cue,seconds,available_start,available_end):
@@ -35,13 +35,13 @@ def concat_list(path,parts):
     path.write_text(''.join("file '"+p.resolve().as_posix().replace("'","'\\''")+"'\n" for p in parts),encoding='utf-8')
 
 class Journal:
-    def __init__(self,path):
+    def __init__(self,path,recover=True):
         self.path=path
         with self.connect() as c:
             c.execute('CREATE TABLE IF NOT EXISTS clips(id TEXT PRIMARY KEY, session TEXT, cue REAL, state TEXT, doc TEXT)')
             # Interrupted uploads are ambiguous: never automatically resend them.
-            c.execute("UPDATE clips SET state='conferir_envio' WHERE state='sending'")
-            c.execute("UPDATE clips SET state='interrompido' WHERE state IN ('queued','rendering')")
+            if recover:c.execute("UPDATE clips SET state='conferir_envio' WHERE state='sending'")
+            if recover:c.execute("UPDATE clips SET state='interrompido' WHERE state IN ('queued','rendering')")
     @contextmanager
     def connect(self):
         connection=sqlite3.connect(self.path,timeout=30)
@@ -59,13 +59,13 @@ class Journal:
             doc=json.loads(c.execute('SELECT doc FROM clips WHERE id=?',(ident,)).fetchone()[0]);doc.update(values)
             c.execute('UPDATE clips SET state=?,doc=? WHERE id=?',(state,json.dumps(doc),ident))
     def list(self):
-        with self.connect() as c:return [{'id':r[0],'state':r[1],**json.loads(r[2])} for r in c.execute('SELECT id,state,doc FROM clips ORDER BY rowid DESC LIMIT 30')]
+        with self.connect() as c:return [{'id':r[0],'state':r[1],**json.loads(r[2])} for r in c.execute('SELECT id,state,doc FROM clips ORDER BY rowid DESC')]
 
 class Engine:
-    def __init__(self,notify=lambda x:None):
-        self.home=HERE/'dados';self.home.mkdir(exist_ok=True)
+    def __init__(self,notify=lambda x:None,home=None,recover=False):
+        self.home=Path(home) if home else HERE/'dados';self.home.mkdir(exist_ok=True)
         self.clips=self.home/'clipes';self.clips.mkdir(exist_ok=True)
-        self.journal=Journal(self.home/'fila.sqlite')
+        self.journal=Journal(self.home/'fila.sqlite',recover=recover)
         self.notify=notify;self.stop_event=threading.Event();self.thread=None;self.recorder=None
         self.pool=ThreadPoolExecutor(max_workers=1);self.asr_lock=threading.Lock();self.model=None
         from connections import Connections
@@ -156,14 +156,20 @@ class Engine:
                 # The folder is a generated session under our own buffer only.
                 if folder.resolve().parent == (self.home/'buffer').resolve():shutil.rmtree(folder,ignore_errors=True)
             if not self.stop_event.is_set():self.stop_event.wait(30)
-    def process(self,ident,folder,start,duration,account_id,auto_upload,preset=None):
+    def process(self,ident,folder,start,duration,account_id,auto_upload,preset=None,prepared_source=None,source_start=0,creator_item_id=None):
         import media
         try:
-            self.journal.update(ident,'rendering')
-            raw=folder/'corte.mp4'
-            self.run_media(['-f','concat','-safe','0','-i',folder/'partes.txt','-ss',str(start),'-t',str(duration),
-                '-c:v','libx264','-preset','veryfast','-crf','20','-c:a','aac',raw])
-            words=self.transcribe(raw)
+            self.journal.update(ident,'rendering',message='Transcrevendo somente o trecho escolhido…',progress=25)
+            raw=Path(prepared_source) if prepared_source else folder/'corte.mp4'
+            if prepared_source:
+                speech=folder/'transcrever.wav'
+                self.run_media(['-ss',str(source_start),'-i',raw,'-t',str(duration),'-vn','-ac','1','-ar','16000',speech])
+                try:words=self.transcribe(speech)
+                finally:speech.unlink(missing_ok=True)
+            else:
+                self.run_media(['-f','concat','-safe','0','-i',folder/'partes.txt','-ss',str(start),'-t',str(duration),
+                    '-c:v','libx264','-preset','veryfast','-crf','20','-c:a','aac',raw])
+                words=self.transcribe(raw)
             if commands(words):raise ValueError('O comando ainda aparece no corte. Retido para revisão; não foi enviado.')
             captions=[{'text':w['text'],'start':w['start'],'end':w['end']} for w in words]
             title='Meu clipe da live · '+time.strftime('%d/%m %H:%M')+' | SPANKATV'
@@ -175,22 +181,30 @@ class Engine:
             import episode_clips
             titles,cover=episode_clips.clip_headlines(captions,'Gameplay',title)
             title=titles[0]
-            item=db.add('item',title=title,title_options=titles,description='Momento da minha live.',
+            values=dict(title=title,title_options=titles,description='Momento da minha live.',
                 hashtags=['#SPANKATV','#Gameplay'],tags=['SPANKATV','Gameplay'],
                 format='short' if duration<=180 else 'long',mode='authorized',source_workflow='local',
                 media_rights='user_managed',rights_note='',voice='original',preserve_voice=True,
                 **settings,
-                translate_captions=False,start=0,end=duration,
+                translate_captions=False,start=source_start,end=source_start+duration,
                 made_for_kids=False,synthetic_media=False,language='pt-BR',
                 state='rendering',spankatvclips_id=ident,script='',thumbnail_text=cover)
+            if creator_item_id:
+                old=db.get(creator_item_id)
+                if db.receipt(creator_item_id,'youtube') or db.receipt(creator_item_id,'tiktok'):raise ValueError('Este corte já tem histórico de envio. Não substituí a versão.')
+                item=db.update(creator_item_id,values,edit=True,expected=old['revision'])
+            else:item=db.add('item',**values)
             dest=data/'items'/item['id'];dest.mkdir(parents=True,exist_ok=True)
-            source=dest/'source.mp4';shutil.copy2(raw,source)
+            source=dest/'source.mp4'
+            if raw.resolve()!=source.resolve():shutil.copy2(raw,source)
             relative=source.relative_to(data).as_posix()
             item=db.update(item['id'],{'source_file':relative,'source_info':media.probe(source),
-                'episode_captions':{'start':0,'end':duration,'source_file':relative,'segments':captions}})
+                'episode_captions':{'start':source_start,'end':source_start+duration,'source_file':relative,'segments':captions}})
             self.journal.update(ident,'rendering',creator_id=item['id'])
             try:
-                result=media.render(media.with_background_music(item,data),source,dest,PROCESSOR,lambda text,percent:self.notify(text))
+                def report(text,percent):
+                    self.journal.update(ident,'rendering',message=text,progress=percent);self.notify(text)
+                result=media.render(media.with_background_music(item,data),source,dest,PROCESSOR,report)
                 info=media.probe(dest/'output.mp4')
                 if abs(info['duration']-duration)>1 or not info['audio']:raise ValueError('Prévia não passou na conferência técnica.')
                 for key in ('output','thumbnail','caption_file'):
@@ -202,7 +216,7 @@ class Engine:
             self.journal.update(ident,'ready',output=str(dest/'output.mp4'),title=title,
                 creator_id=item['id'],message='Na fila de revisão do Creator. Nenhum envio automático.')
             for p in folder.glob('parte-*.ts'):p.unlink()
-            raw.unlink(missing_ok=True)
+            if raw.resolve()!=source.resolve():raw.unlink(missing_ok=True)
             # Voice commands can only prepare a preview. No upload call exists here.
         except Exception as exc:
             current=next((r for r in self.journal.list() if r['id']==ident),{})
