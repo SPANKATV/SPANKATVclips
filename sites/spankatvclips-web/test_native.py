@@ -1,0 +1,11 @@
+from pathlib import Path
+import sys,unittest
+sys.path.insert(0,str(Path(__file__).parent))
+from timer_overlay import Stopwatch
+from native_voice import VoiceListener
+class Tests(unittest.TestCase):
+ def test_clock(self):
+  now=[0];w=Stopwatch(lambda:now[0]);w.start();now[0]=185;self.assertEqual(w.text(),'03:05');w.pause();now[0]=200;self.assertEqual(w.text(),'03:05');w.start();now[0]=210;self.assertEqual(w.text(),'03:15');w.reset();self.assertEqual(w.text(),'00:00')
+ def test_command_dedup_and_timer(self):
+  v=VoiceListener(None);v.push('Timer',100);v.push('Timer',101);v.push('conversa sem comando',102);self.assertEqual(len(v.events),1);v.push('ChatGPT gameplay três minutos',103);self.assertEqual(len(v.events),2);self.assertEqual(v.events[-1]['timestamp'],103000)
+if __name__=='__main__':unittest.main()

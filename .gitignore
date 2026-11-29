@@ -1,0 +1,10 @@
+**/dados/
+**/*.credential
+**/*.log
+**/__pycache__/
+**/build*/
+**/desktop-dist/
+**/update-staged/
+**/*.mp4
+**/*.wav
+**/*.sqlite*

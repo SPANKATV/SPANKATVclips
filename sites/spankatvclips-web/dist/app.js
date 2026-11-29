@@ -1,0 +1,235 @@
+const $=id=>document.getElementById(id);let seconds=60,filter='review';let clips=JSON.parse(localStorage.getItem('spanka-clips')||'[]');
+function toast(text){$('toast').textContent=text;$('toast').hidden=false;setTimeout(()=>$('toast').hidden=true,6500)}
+function tab(name){document.querySelectorAll('.tab').forEach(e=>e.hidden=e.id!==name);document.querySelectorAll('[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===name));$('breadcrumb').textContent=name==='clips'?'Meus clipes':'Estúdio';render()}
+document.querySelectorAll('[data-tab]').forEach(e=>e.onclick=()=>tab(e.dataset.tab));
+document.querySelectorAll('[data-seconds]').forEach(e=>e.onclick=()=>{seconds=Number(e.dataset.seconds);document.querySelectorAll('[data-seconds]').forEach(b=>b.classList.toggle('selected',b===e))});
+function save(){localStorage.setItem('spanka-clips',JSON.stringify(clips));render()}
+function slug(value){try{const u=new URL(value);if(u.protocol!=='https:')return null;if(u.hostname==='clips.twitch.tv')return /^[\w-]+$/.test(u.pathname.slice(1))?u.pathname.slice(1):null;if(['www.twitch.tv','twitch.tv'].includes(u.hostname)){const m=u.pathname.match(/^\/[\w]+\/clip\/([\w-]+)$/);return m?.[1]}return null}catch{return null}}
+function render(){ $('count').textContent=clips.filter(c=>c.state==='review').length;const list=$('clipList');list.replaceChildren();const visible=clips.filter(c=>c.state===filter);if(!visible.length){const e=document.createElement('div');e.className='empty-list';e.textContent='Nenhum clipe nesta seleção. Gere um na Twitch e adicione o link para revisar.';list.append(e)}for(const c of visible){const card=document.createElement('article');card.className='clip-card';const iframe=document.createElement('iframe');iframe.src=`https://clips.twitch.tv/embed?clip=${encodeURIComponent(c.slug)}&parent=${encodeURIComponent(location.hostname)}&autoplay=false`;iframe.title=c.title;iframe.allowFullscreen=true;card.append(iframe);const input=document.createElement('input');input.value=c.title;input.setAttribute('aria-label','Título do clipe');input.onchange=()=>{c.title=input.value;save()};card.append(input);const actions=document.createElement('div');actions.className='actions';for(const [label,state] of [['Aprovar','approved'],['Reprovar','rejected'],['Voltar à revisão','review']]){if(c.state===state)continue;const b=document.createElement('button');b.className=state==='approved'?'primary':'secondary';b.textContent=label;b.onclick=()=>{c.state=state;save()};actions.append(b)}const a=document.createElement('a');a.href=c.url;a.target='_blank';a.rel='noopener';a.textContent='Abrir na Twitch ↗';actions.append(a);card.append(actions);list.append(card)}}
+$('addClip').onclick=()=>{const value=$('clipUrl').value.trim(),id=slug(value);if(!id)return toast('Cole um link válido de clipe da Twitch.');if(clips.some(c=>c.slug===id))return toast('Esse clipe já está na sua lista.');clips.unshift({slug:id,url:value,title:'Meu momento da live',state:'review'});$('clipUrl').value='';save();tab('clips')};
+document.querySelectorAll('[data-filter]').forEach(e=>e.onclick=()=>{filter=e.dataset.filter;document.querySelectorAll('[data-filter]').forEach(b=>b.classList.toggle('active',b===e));render()});
+$('create').onclick=()=>{const channel=$('channel').value.trim();if(!/^\w{1,25}$/.test(channel))return toast('Confira o nome do canal Twitch.');window.open(`https://www.twitch.tv/${encodeURIComponent(channel)}/clip`,'_blank','noopener');toast(`Editor nativo aberto. Ajuste para ${seconds}s, finalize na Twitch e adicione o link aqui. Não há gravação no PC.`)};
+for(const id of ['settingsBtn','connectTop'])$(id).onclick=()=>{$('redirect').textContent=location.origin+'/';$('settings').showModal()};
+$('authorize').onclick=()=>toast('Conexão automática ainda em implementação. Por enquanto use o editor nativo da Twitch; nenhuma conta foi conectada.');$('disconnect').onclick=()=>toast('Não há autorização Twitch salva neste site.');
+function command(text){
+ let n=text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+ if(handleTimerCommand(n))return;
+ if(!/chat\s*(g\s*p\s*t|e\s*pt)/.test(n)||!/clip|cort|salv|guard|separ|marc|gameplay/.test(n)||/\b(nao|nunca)\b/.test(n))return;
+ const words={um:1,uma:1,dois:2,duas:2,tres:3,quatro:4,cinco:5,seis:6,sete:7,oito:8,nove:9,dez:10,onze:11,doze:12,quinze:15,vinte:20,trinta:30,quarenta:40,cinquenta:50,sessenta:60};
+ n=n.replace(/\b(um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|quinze|vinte|trinta|quarenta|cinquenta|sessenta)\b/g,w=>String(words[w]));
+ n=n.replace(/(\d+) e (\d+)/g,(_,a,b)=>String(Number(a)+Number(b)));
+ const parts=[...n.matchAll(/(\d+(?:[.,]\d+)?)\s*(segundos?|minutos?|seg\b|min\b)/g)];
+ if(!parts.length)return toast('Diga também a duração do corte. Nenhum tempo foi escolhido por você ainda.');
+ const duration=parts.reduce((sum,m)=>sum+Number(m[1].replace(',','.'))*(m[2].startsWith('min')?60:1),0);
+ if(/gameplay/.test(n)){if(duration<5)return toast('Diga uma duração de pelo menos 5 segundos.');queueGameplay(duration);return;}
+ if(duration<5||duration>60)return toast('Você pediu '+duration+' segundos. O clipe nativo da Twitch aceita de 5 a 60 segundos; não alterei seu pedido.');
+ seconds=duration;toast('Seu pedido: '+seconds+' segundos. Enviando à Twitch…');$('create').click();
+}
+$('runCommand').onclick=()=>command($('command').value);
+let recognition,voiceRetry,voiceBlocked=false,speechStartedAt=null;
+function startListening(){
+ const API=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!API){$('voiceState').textContent='Este navegador não oferece reconhecimento de voz. Abra em um navegador compatível.';return}
+ if(recognition||voiceBlocked)return;
+ const current=new API();recognition=current;current.lang='pt-BR';current.continuous=true;
+ current.onspeechstart=()=>{speechStartedAt=Date.now()};
+ current.onstart=()=>{$('voiceState').textContent='Ouvindo. Diga: Clip ChatGPT, seguido do tempo que você quer.'};
+ current.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal){command(e.results[i][0].transcript);speechStartedAt=null}};
+ current.onerror=e=>{if(['not-allowed','service-not-allowed','audio-capture'].includes(e.error)){voiceBlocked=true;$('voiceState').textContent=e.error==='audio-capture'?'Microfone não encontrado. Conecte seu microfone.':'Permita o microfone nas configurações deste site para iniciar a escuta.'}};
+ current.onend=()=>{recognition=null;if(!voiceBlocked)voiceRetry=setTimeout(startListening,1500)};
+ try{current.start()}catch{recognition=null;voiceRetry=setTimeout(startListening,2000)}
+}
+$('export').onclick=()=>{const blob=new Blob([JSON.stringify(clips.filter(c=>c.state==='approved'),null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='spankatv-clipes-aprovados.json';a.click();URL.revokeObjectURL(a.href)};render();
+
+// Official Twitch connection and persistent asynchronous capture queue.
+const connectionKey='spanka-twitch-client';
+localStorage.setItem(connectionKey,'e1v07cx79mkfn1vkgp858uo2xus4zg');
+$('clientId').value=localStorage.getItem(connectionKey)||'';
+let twitchToken=sessionStorage.getItem('spanka-twitch-token')||'';
+const callback=new URLSearchParams(location.hash.slice(1));
+if(callback.has('access_token')){
+ const expected=sessionStorage.getItem('spanka-oauth-state');
+ if(expected && callback.get('state')===expected){twitchToken=callback.get('access_token');sessionStorage.setItem('spanka-twitch-token',twitchToken);sessionStorage.removeItem('spanka-oauth-state')}
+ else toast('A resposta de conexão não corresponde ao pedido. Conecte novamente.');
+ history.replaceState(null,'',location.pathname+location.search);
+}
+function connectionState(){$('connectionLabel').textContent=twitchToken?'Twitch conectada':'Conectar Twitch'}
+connectionState();
+$('authorize').onclick=()=>{
+ const client=$('clientId').value.trim();if(!/^[a-zA-Z0-9]+$/.test(client)){$('developerSetup').open=true;return toast('Falta cadastrar o SPANKATVclips na Twitch uma única vez. Depois será só clicar em Entrar com a Twitch e Autorizar.');}
+ localStorage.setItem(connectionKey,client);
+ const state=crypto.randomUUID();sessionStorage.setItem('spanka-oauth-state',state);
+ const params=new URLSearchParams({client_id:client,redirect_uri:location.origin+'/',response_type:'token',scope:'clips:edit',state});
+ location.assign('https://id.twitch.tv/oauth2/authorize?'+params);
+};
+$('disconnect').onclick=()=>{sessionStorage.removeItem('spanka-twitch-token');twitchToken='';connectionState();toast('Conexão removida deste navegador. Seus clipes continuam na lista.')};
+async function helix(path,method='GET'){
+ if(!twitchToken)throw Error('Conecte a Twitch uma vez para criar clipes automaticamente.');
+ const response=await fetch('https://api.twitch.tv/helix/'+path,{method,headers:{Authorization:'Bearer '+twitchToken,'Client-Id':localStorage.getItem(connectionKey)||''}});
+ const data=await response.json();if(!response.ok){if(response.status===401){twitchToken='';sessionStorage.removeItem('spanka-twitch-token');connectionState()}throw Error(data.message||'A Twitch recusou o pedido ('+response.status+').')}
+ return data;
+}
+let capturing=false;
+$('create').onclick=async()=>{
+ if(capturing)return toast('O pedido anterior ainda está sendo enviado.');
+ const channel=$('channel').value.trim();if(!/^\w{1,25}$/.test(channel))return toast('Confira o nome do canal Twitch.');
+ if(!twitchToken){$('settings').showModal();$('redirect').textContent=location.origin+'/';return toast('Falta conectar a Twitch para o clipe chegar direto à lista.')}
+ capturing=true;$('create').disabled=true;
+ try{
+ const user=(await helix('users?login='+encodeURIComponent(channel))).data?.[0];if(!user)throw Error('Canal não encontrado.');
+ const stream=(await helix('streams?user_id='+user.id)).data?.[0];if(!stream)throw Error('Este canal está offline.');
+ const result=(await helix('clips?'+new URLSearchParams({broadcaster_id:user.id,duration:String(seconds)}),'POST')).data?.[0];if(!result?.id)throw Error('A Twitch não retornou o identificador do clipe.');
+ clips.unshift({slug:result.id,url:'https://clips.twitch.tv/'+result.id,title:'Novo clipe de '+channel,state:'review',captureState:'processing',editUrl:result.edit_url,createdAt:Date.now()});save();tab('clips');toast('Clipe solicitado. Ele aparecerá nesta fila assim que a Twitch terminar.');
+ pollPending();
+ }catch(error){toast(error.message)}finally{capturing=false;$('create').disabled=false}
+};
+let polling=false;
+async function pollPending(){
+ if(polling||!twitchToken)return;polling=true;
+ try{for(const c of clips.filter(c=>c.captureState==='processing')){
+  try{const result=(await helix('clips?id='+encodeURIComponent(c.slug))).data?.[0];
+   if(result){c.captureState='ready';c.url=result.url;c.title=result.title||c.title;c.duration=result.duration;save()}
+   else if(Date.now()-c.createdAt>65000){c.captureState='failed';c.error='A Twitch não concluiu este clipe. Tente novamente durante a live.';save()}
+  }catch(error){c.error=error.message;save();break}
+ }}finally{polling=false}
+}
+setInterval(pollPending,5000);pollPending();
+const originalRender=render;
+render=function(){originalRender();const visible=clips.filter(c=>c.state===filter);[...$('clipList').querySelectorAll('.clip-card')].forEach((card,i)=>{
+ const c=visible[i],note=document.createElement('p');note.className='micro';
+ note.textContent=c.captureState==='processing'?'Preparando na Twitch…':c.captureState==='failed'?c.error:'Salvo para você assistir depois. Nenhum envio ao YouTube foi realizado.';
+ card.prepend(note);if(c.captureState==='processing'||c.captureState==='failed'){card.querySelector('iframe')?.remove()}
+ if(c.editUrl){const edit=document.createElement('a');edit.href=c.editUrl;edit.target='_blank';edit.rel='noopener';edit.textContent='Ajustar trecho na Twitch ↗';card.append(edit)}
+});};
+
+render();
+
+// Start on load and recover after the browser's first user gesture, if required.
+if(!new URLSearchParams(location.search).has('desktop'))startListening();
+document.addEventListener('pointerdown',()=>{if(!recognition&&!new URLSearchParams(location.search).has('desktop')){voiceBlocked=false;clearTimeout(voiceRetry);startListening()}},{once:true});
+
+// Gameplay stopwatch: speech commands do not create or upload clips.
+let timerElapsed=0,timerStarted=null;
+function drawTimer(){
+ const total=Math.floor((timerElapsed+(timerStarted===null?0:performance.now()-timerStarted))/1000);
+ const h=Math.floor(total/3600),m=Math.floor(total/60)%60,sec=total%60;
+ $('timerDisplay').textContent=(h?String(h).padStart(2,'0')+':':'')+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');
+ $('timerStatus').textContent=timerStarted===null?'Pausado':'Contando';
+}
+function handleTimerCommand(text){
+ const n=text.trim().replace(/[.,!?;:]/g,'').replace(/\s+/g,' ');
+ if(/^(pausa|pause|play|deleta)$/.test(n)){const action=n==='deleta'?'delete':n==='play'?'start':'pause';sendTimerOverlay(action);if(action==='delete'){timerElapsed=0;timerStarted=null;$('gameTimer').hidden=true}else if(action==='pause'){if(timerStarted!==null){timerElapsed+=performance.now()-timerStarted;timerStarted=null}}else{$('gameTimer').hidden=false;if(timerStarted===null)timerStarted=performance.now()}drawTimer();return true}
+ if(/\b(nao|nunca)\b/.test(n))return false;
+ if(!/^(?:(?:chat\s*gpt|clip\s*chat\s*gpt)\s+)?(?:(?:iniciar|inicia|comecar|comeca|ligar|liga|parar|para|pausar|pausa|continuar|continua|retomar|retoma|zerar|zera|reiniciar|reinicia|esconder|esconde)\s+(?:o\s+)?)?(?:timer|taimer|cronometro)$/.test(n))return false;
+ const overlayAction=/esconder|esconde/.test(n)?'hide':/zerar|zera|reiniciar|reinicia/.test(n)?'reset':/parar|para\b|pausar|pausa/.test(n)?'pause':'start';
+ sendTimerOverlay(overlayAction);
+ if(/esconder|esconde/.test(n)){$('gameTimer').hidden=true;return true}
+ $('gameTimer').hidden=false;
+ if(/zerar|zera|reiniciar|reinicia/.test(n)){timerElapsed=0;timerStarted=performance.now()}
+ else if(/parar|para\b|pausar|pausa/.test(n)){if(timerStarted!==null){timerElapsed+=performance.now()-timerStarted;timerStarted=null}}
+ else if(timerStarted===null)timerStarted=performance.now();
+ drawTimer();return true;
+}
+setInterval(drawTimer,250);
+
+async function queueGameplay(duration){
+ const id='vod-'+crypto.randomUUID(),now=speechStartedAt||Date.now();
+ const request={slug:id,url:'',title:'Gameplay · '+duration+' segundos',state:'review',captureState:'locating_vod',createdAt:now,requestedSeconds:duration,kind:'gameplay',channel:$('channel').value.trim()};
+ clips.unshift(request);save();tab('clips');
+ try{
+ const user=(await helix('users?login='+encodeURIComponent(request.channel))).data?.[0];if(!user)throw Error('Canal não encontrado.');
+ const stream=(await helix('streams?user_id='+user.id)).data?.[0];if(!stream)throw Error('Canal offline. Não foi possível marcar o instante da gameplay ao vivo.');
+ const end=(now-Date.parse(stream.started_at))/1000-1.5,start=end-duration;
+ if(start<0)throw Error('O tempo pedido é maior que o tempo disponível nesta transmissão.');
+ request.streamId=stream.id;request.start=start;request.end=end;
+ const videos=(await helix('videos?user_id='+user.id+'&type=archive&first=5')).data||[];
+ const vod=videos.find(v=>v.stream_id===stream.id);
+ if(!vod){request.captureState='waiting_vod';request.error='Trecho marcado. Aguardando o VOD desta transmissão ficar disponível.'}
+ else{request.vodUrl=vod.url;request.captureState='awaiting_editor';request.error='VOD e intervalo localizados. Falta conectar o editor do Creator para renderizar a prévia.'}
+ }catch(error){request.captureState='failed';request.error=error.message}
+ save();
+}
+const previousRender=render;
+render=function(){previousRender();const visible=clips.filter(c=>c.state===filter);[...$('clipList').querySelectorAll('.clip-card')].forEach((card,i)=>{
+ const c=visible[i];if(c.kind!=='gameplay')return;
+ card.querySelector('iframe')?.remove();
+ card.querySelectorAll('a').forEach(a=>a.remove());
+ const note=document.createElement('p');note.className='micro';note.textContent=c.error||'Localizando VOD e intervalo da gameplay…';card.prepend(note);
+ if(c.vodUrl){const a=document.createElement('a');a.href=c.vodUrl;a.target='_blank';a.rel='noopener';a.textContent='Abrir VOD original ↗';card.append(a)}
+});};render();
+
+let monitorBusy=false;
+async function monitorLive(){
+ if(monitorBusy)return;monitorBusy=true;
+ try{
+  if(!twitchToken){$('liveStatus').textContent='Conecte sua Twitch uma vez para acompanhar a live automaticamente.';return}
+  const channel=$('channel').value.trim();if(!/^\w{1,25}$/.test(channel))return;
+  const user=(await helix('users?login='+encodeURIComponent(channel))).data?.[0];if(!user)throw Error('Canal não encontrado.');
+  const live=(await helix('streams?user_id='+user.id)).data?.[0];
+  $('liveStatus').textContent=live?'● AO VIVO · '+channel+' · aguardando seu comando':'○ OFFLINE · aguardando a próxima live de '+channel;
+  const beforePending=JSON.stringify(clips);
+  const pending=clips.filter(c=>c.kind==='gameplay'&&c.captureState==='waiting_vod');
+  if(pending.length){
+   const videos=(await helix('videos?user_id='+user.id+'&type=archive&first=20')).data||[];
+   for(const c of pending.filter(c=>c.channel===channel)){const vod=videos.find(v=>v.stream_id===c.streamId);if(vod){c.vodUrl=vod.url;c.captureState='awaiting_editor';c.error='VOD localizado. Editor do Creator ainda precisa ser conectado para gerar a prévia.'}}
+   if(JSON.stringify(clips)!==beforePending)save();
+  }
+ }catch(error){$('liveStatus').textContent=error.message}finally{monitorBusy=false}
+}
+setInterval(monitorLive,30000);monitorLive();
+
+let editorToken='',editorBusy=false;
+async function syncEditor(){
+ if(editorBusy)return;editorBusy=true;const beforeSync=JSON.stringify(clips);
+ try{
+ if(!editorToken){const health=await fetch('/api/engine',{cache:'no-store'});if(!health.ok)return;editorToken=(await health.json()).token;if(!editorToken)return}
+ for(const c of clips.filter(c=>c.kind==='gameplay'&&c.captureState==='awaiting_editor')){
+  const r=await fetch('/api/gameplay',{method:'POST',headers:{'Content-Type':'application/json','X-Spanka-Token':editorToken},body:JSON.stringify({slug:c.slug,vodUrl:c.vodUrl,start:c.start,end:c.end})});
+  const data=await r.json();if(!r.ok){c.error=data.error;continue}c.editorId=data.id;c.captureState='editing';c.error='Trecho na fila do editor Creator. A prévia aparecerá aqui.';save();
+ }
+ const response=await fetch('/api/jobs',{headers:{'X-Spanka-Token':editorToken},cache:'no-store'});if(!response.ok)return;
+ for(const job of await response.json()){
+  const c=clips.find(c=>c.slug===job.requestId);if(!c)continue;
+  if(job.state==='ready'){c.captureState='ready';c.previewUrl='/api/preview/'+job.id;c.error='Prévia pronta. Assista antes de aprovar.';c.creatorId=job.creatorId}
+  else if(job.state==='error'){c.captureState='failed';c.error=job.message}
+  else{c.error=job.message||'Na fila do editor…'}
+ }
+ if(JSON.stringify(clips)!==beforeSync)save();
+ }catch{/* Static hosting has no rendering engine; do not claim it is connected. */}finally{editorBusy=false}
+}
+const renderWithoutVideo=render;
+render=function(){renderWithoutVideo();const visible=clips.filter(c=>c.state===filter);[...$('clipList').querySelectorAll('.clip-card')].forEach((card,i)=>{
+ const c=visible[i];if(c.kind==='gameplay'&&c.previewUrl){const v=document.createElement('video');v.src=c.previewUrl;v.controls=true;v.preload='metadata';v.style.width='100%';card.prepend(v)}
+});};
+setInterval(syncEditor,5000);syncEditor();
+
+async function sendTimerOverlay(action){
+ try{if(!editorToken){const r=await fetch('/api/engine',{cache:'no-store'});editorToken=(await r.json()).token}
+ const response=await fetch('/api/timer',{method:'POST',headers:{'Content-Type':'application/json','X-Spanka-Token':editorToken},body:JSON.stringify({action})});
+ if(!response.ok)toast('O contador está no aplicativo, mas a janela flutuante precisa do motor atualizado.');
+ }catch{toast('Motor do contador flutuante indisponível.');}
+}
+
+$('updateApp').onclick=async()=>{
+ if(!window.pywebview?.api?.update)return toast('O botão Atualizar instala versões no aplicativo desktop.');
+ $('updateApp').disabled=true;toast('Conferindo atualizações no GitHub…');
+ try{toast((await window.pywebview.api.update()).message)}catch{toast('Falha na atualização. Sua fila e conexão foram preservadas.')}finally{$('updateApp').disabled=false}
+};
+let voiceCursor=0,nativeVoicePolling=false;
+async function desktopSession(){
+ try{
+  const h=await fetch('/api/engine',{cache:'no-store'});const health=await h.json();editorToken=health.token;
+  const headers={'X-Spanka-Token':editorToken};
+  if(twitchToken){await fetch('/api/session',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({token:twitchToken})})}
+  else{const r=await fetch('/api/session',{headers,cache:'no-store'});const session=await r.json();if(session.token){twitchToken=session.token;sessionStorage.setItem('spanka-twitch-token',twitchToken);connectionState();monitorLive()}}
+  if(health.nativeVoice){
+   voiceCursor=health.voiceCursor||0;
+   voiceBlocked=true;recognition?.stop();clearTimeout(voiceRetry);
+   const poll=async()=>{if(nativeVoicePolling)return;nativeVoicePolling=true;try{const r=await fetch('/api/voice?after='+voiceCursor,{headers,cache:'no-store'});const data=await r.json();$('voiceState').textContent=data.status;for(const e of data.events){voiceCursor=e.id;speechStartedAt=e.timestamp;command(e.text);speechStartedAt=null}}catch{}finally{nativeVoicePolling=false}};
+   setInterval(poll,1000);poll();
+  }
+ }catch{}
+}
+desktopSession();
+const disconnectSession=$('disconnect').onclick;
+$('disconnect').onclick=async()=>{disconnectSession();if(editorToken)await fetch('/api/session',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:'{"token":""}'})};
