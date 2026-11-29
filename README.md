@@ -1,4 +1,4 @@
-# SPANKATVclips v0.3.2
+# SPANKATVclips v0.3.3
 
 Complemento desktop do Creator para marcar e recortar trechos de VOD por voz ou manualmente. Não depende dos créditos da conversa do ChatGPT.
 
@@ -30,7 +30,7 @@ Passaram: testes de comandos exatos/negações, relógio, fila persistente, sele
 Reconhecimento de voz não é perfeito nem sem atraso. O modo rápido PT/EN usa Vosk e o Whisper é fallback. Não há garantia de alcance ou monetização. A localização de um evento por data de criação de clipe não garante minuto exato no VOD; não tratar como highlight confirmado sem assistir.
 
 ## Próximo chat
-Leia este arquivo e os módulos em sites/spankatvclips-web. Preserve dados/contas em spankatvclips/dados e studio/processor/data/creator. Não amplie a gramática do Timer: o usuário rejeitou sinônimos numerosos por disparos acidentais. Não reative captura contínua de vídeo. Edição é opcional. Não declare postagem ou qualidade editorial sem confirmação real.
+Leia este arquivo e os módulos em sites/spankatvclips-web. Preserve dados/contas em spankatvclips/dados e studio/processor/data/creator. O usuário pediu variações explícitas de voz em 29/11. Preserve correspondência da frase inteira e rejeição de conversas, negações e comandos de corte com duração. Não reative captura contínua de vídeo. Edição é opcional. Não declare postagem ou qualidade editorial sem confirmação real.
 
 ## Atualização 0.3.2
 Todos, Para revisar, Aprovados, Pendências e Enviados usam a mesma classificação e contagem. Preparações/erros não contam como vídeos prontos. Itens duplicados pelo mesmo identificador são contados uma vez. Reprovados são removidos de todos os filtros e seus arquivos exclusivos são apagados; não há aba Reprovados.
@@ -38,3 +38,6 @@ Todos, Para revisar, Aprovados, Pendências e Enviados usam a mesma classificaç
 Após o YouTube confirmar o ID, privacidade privada e processamento concluído, os arquivos exclusivos locais são removidos. Mantém-se somente o registro de envio e os dados de identificação do trecho para evitar repetição. Arquivos compartilhados com outros cortes são preservados. Se a confirmação estiver pendente ou falhar, as mídias permanecem. A checagem é retomada quando o aplicativo estiver aberto. A limpeza pós-envio foi validada em teste isolado, sem postagem real.
 
 Microfone: nesta instalação a captura está fixada no Microfone USB Audio Device (entrada física mono 16 kHz). Não escolhe Mixagem estéreo, cabos virtuais ou áudio de saída. Se o USB não estiver disponível, mostra erro em vez de trocar silenciosamente para outra entrada. Vazamento acústico/elétrico do fone ainda pode entrar pelo próprio microfone.
+
+## Atualização 0.3.3
+Variações explícitas para iniciar/retomar (bora timer, liga o timer, dá play), pausar (segura o timer, pausa aí) e zerar/esconder (reseta, apaga o timer). Lista completa em timer_commands.py. Vamo lá não é comando. Cinco testes passaram, incluindo frases negativas e conversas. Reconhecimento real ainda pode errar; testar com a própria voz.
