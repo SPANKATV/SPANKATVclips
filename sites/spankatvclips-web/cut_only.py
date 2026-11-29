@@ -1,3 +1,4 @@
+from publication_text import description_with_promotion
 """Publish only the requested VOD excerpt to the review queue. Editing is optional."""
 from pathlib import Path
 import shutil,time
@@ -11,7 +12,7 @@ def ready_cut(engine,identifier,source,offset,duration,data):
     info=media.probe(cut)
     if abs(info['duration']-duration)>1:raise ValueError('O corte não ficou com a duração solicitada.')
     db=Store(Path(data)/'creator.sqlite3');title='Clipe do VOD · '+time.strftime('%d/%m %H:%M')+' | SPANKATV'
-    item=db.add('item',title=title,title_options=[title],description='Trecho da minha gameplay.\n\n#SPANKATV #Gameplay',hashtags=['#SPANKATV','#Gameplay'],tags=['SPANKATV','Gameplay'],format='short' if info['height']>info['width'] else 'long',mode='authorized',source_workflow='local',media_rights='user_managed',rights_note='',voice='original',preserve_voice=True,captions=False,caption_font='Montserrat',caption_color='white',caption_panel=False,translate_captions=False,framing='fit',zoom=1.0,start=0,end=duration,made_for_kids=False,synthetic_media=False,language='pt-BR',state='review',message='Corte original pronto. Edição é opcional.',spankatvclips_id=identifier,script='',thumbnail_text='',background_music='')
+    item=db.add('item',title=title,title_options=[title],description=description_with_promotion('Trecho da minha gameplay.\n\n#SPANKATV #Gameplay'),hashtags=['#SPANKATV','#Gameplay'],tags=['SPANKATV','Gameplay'],format='short' if info['height']>info['width'] else 'long',mode='authorized',source_workflow='local',media_rights='user_managed',rights_note='',voice='original',preserve_voice=True,captions=False,caption_font='Montserrat',caption_color='white',caption_panel=False,translate_captions=False,framing='fit',zoom=1.0,start=0,end=duration,made_for_kids=False,synthetic_media=False,language='pt-BR',state='review',message='Corte original pronto. Edição é opcional.',spankatvclips_id=identifier,script='',thumbnail_text='',background_music='')
     dest=Path(data)/'items'/item['id'];dest.mkdir(parents=True,exist_ok=True);original=dest/'source.mp4';shutil.move(str(cut),original)
     thumb=dest/'thumbnail.jpg';media.thumbnail(original,thumb,'',min(2,duration/2),Path(data).parents[1]/'fonts')
     relative=original.relative_to(data).as_posix();thumbnail=thumb.relative_to(data).as_posix()

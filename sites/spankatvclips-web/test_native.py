@@ -9,10 +9,12 @@ class Tests(unittest.TestCase):
  def test_aliases(self):
   for phrase,action in [('grava','start'),('rec','start'),('Timer!','start'),('time','start'),('taimer','start'),('pause','pause'),('pausa','pause'),('pausou','pause'),('parou','pause'),('para de grava','pause'),('para de gravar','pause'),('stop','pause'),('não apaga o timer',None),('vou ligar o timer depois',None),('liga o contador',None),('o meu time ganhou',None),('contador',None),('apagar',None)]:self.assertEqual(timer_action(phrase),action,phrase)
  def test_new_slang(self):
-  for text,action in [('bora timer','start'),('dá play','start'),('retoma o timer','start'),('segura o timer','pause'),('pausa aí','pause'),('reseta','delete'),('apaga o timer','delete')]:self.assertEqual(timer_action(text),action,text)
+  for text,action in [('bora timer','start'),('dá play','start'),('retoma o timer','start'),('segura o timer','pause'),('pausa aí','pause'),('reseta','delete'),('reset','delete'),('zero','delete'),('apaga o timer','delete')]:self.assertEqual(timer_action(text),action,text)
   for text in ['vamo lá','vamos lá','bora','segura','apaga','para','não reseta','eu vou falar timer depois','meu time ganhou','pausa o jogo','timer 30 segundos']:self.assertIsNone(timer_action(text),text)
  def test_direct_timer(self):
   actions=[];v=VoiceListener(None,on_timer=actions.append);v.push('Timer!',100);self.assertEqual(actions,['start']);self.assertTrue(v.events[-1]['timerHandled']);v.push('pausa',101);v.push('play',102);v.push('deleta',103);self.assertEqual(actions,['start','pause','start','delete']);self.assertIsNone(timer_action('eu vou falar timer depois'))
+ def test_clip_pauses_timer(self):
+  actions=[];v=VoiceListener(None,on_timer=actions.append);v.push('clip chat gpt trinta segundos',100);self.assertEqual(actions,['pause'])
  def test_command_dedup_and_timer(self):
   v=VoiceListener(None);v.push('Timer',100);v.push('Timer',101);v.push('conversa sem comando',102);self.assertEqual(len(v.events),1);v.push('ChatGPT gameplay três minutos',103);self.assertEqual(len(v.events),2);self.assertEqual(v.events[-1]['timestamp'],103000)
 if __name__=='__main__':unittest.main()

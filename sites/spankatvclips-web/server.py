@@ -34,7 +34,9 @@ def produce(identifier,body):
         source_offset=hls_segment.fetch(info,raw,body['start'],body['end']-body['start'],media,lambda text:ENGINE.journal.update(identifier,'rendering',message=text))
         import cut_only
         cut_only.ready_cut(ENGINE,identifier,raw,source_offset,body['end']-body['start'],BRIDGE.data)
+        OVERLAY.send('clip_ready')
     except Exception as exc:
+        OVERLAY.send('clip_failed')
         ENGINE.journal.update(identifier,'error',message=str(exc) if isinstance(exc,ValueError) else 'Não foi possível preparar o trecho. Confira acesso ao VOD e dependências do Creator.')
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self,*a,**kw):super().__init__(*a,directory=str(ROOT/'dist'),**kw)
@@ -158,6 +160,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.json({'id':old['id']})
             ident=ENGINE.journal.reserve(body['vodUrl'],end,{'requestId':body['slug'],'seconds':end-start,'vodUrl':body['vodUrl'],'start':start,'end':end,'preset':body['preset']})
             if not ident:raise ValueError('Este instante já está na fila.')
+            OVERLAY.send('clip_pending')
             POOL.submit(produce,ident,body)
             self.json({'id':ident},202)
         except (ValueError,KeyError,TypeError) as exc:self.json({'error':str(exc)},400)

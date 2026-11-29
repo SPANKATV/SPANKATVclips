@@ -15,6 +15,9 @@ class VoiceListener:
         if now-self.last.get(n,0)<(.7 if action else 8):return
         self.last[n]=now
         handled=False
+        if not action and re.search(r'\b(?:clip[a-z]*\s+chat\s*gpt|chat\s*gpt\s+clip[a-z]*|chat\s*gpt\s+gameplay)\b',n) and self.on_timer:
+            try:self.on_timer('pause')
+            except Exception:pass
         if action and self.on_timer:
             try:self.on_timer(action);handled=True
             except Exception as exc:self.status='Erro ao abrir Timer: '+str(exc)[:140]
@@ -43,7 +46,7 @@ class VoiceListener:
                 recognizer=vosk.KaldiRecognizer(model,rate,json.dumps(grammar,ensure_ascii=False))
                 english=vosk.Model(str(model_path.parent/'vosk-model-small-en-us-0.15'))
                 english_starts=('start ','resume ','continue ','play ','pause ','stop ','hold ','freeze ','delete ','remove ','clear ','cancel ','close ','hide ','dismiss ','reset ','restart ')
-                english_grammar=[phrase for phrase in timer_grammar() if (phrase in ('timer','time','rec','play','pause','stop','delete','[unk]') or phrase.startswith(english_starts)) and (phrase=='[unk]' or all(english.vosk_model_find_word(word)>=0 for word in phrase.split()))]
+                english_grammar=[phrase for phrase in timer_grammar() if (phrase in ('timer','time','rec','play','pause','stop','delete','reset','[unk]') or phrase.startswith(english_starts)) and (phrase=='[unk]' or all(english.vosk_model_find_word(word)>=0 for word in phrase.split()))]
                 en_recognizer=vosk.KaldiRecognizer(english,rate,json.dumps(english_grammar))
                 self.fast_timer=True;self.fast_status='Reconhecimento rápido PT/EN ativo'
                 states=[{'rec':recognizer,'previous':'','stable':0,'fired':False},{'rec':en_recognizer,'previous':'','stable':0,'fired':False}]
@@ -85,7 +88,11 @@ class VoiceListener:
                     path=None
                     try:
                         fd,path=tempfile.mkstemp(prefix='spanka-voz-',suffix='.wav');os.close(fd)
-                        with wave.open(path,'wb') as wav:wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(rate);wav.writeframes(samples.tobytes())
+                        # Moderate gain for quiet speech; never changes the OBS/live microphone.
+                        peak=float(np.max(np.abs(samples.astype('float32'))))
+                        gain=min(3.0,24000.0/max(peak,1.0)) if peak>200 else 1.0
+                        speech=np.clip(samples.astype('float32')*gain,-32768,32767).astype('int16')
+                        with wave.open(path,'wb') as wav:wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(rate);wav.writeframes(speech.tobytes())
                         words=self.engine.transcribe(Path(path))
                         command_index=next((i for i,w in enumerate(words) if 'chat' in w['text'].lower()),None)
                         if command_index is not None:

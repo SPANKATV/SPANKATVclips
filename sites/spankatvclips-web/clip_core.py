@@ -1,3 +1,4 @@
+from publication_text import description_with_promotion
 """Rolling Twitch recording, local voice markers and the Creator private uploader."""
 from pathlib import Path
 import csv, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, threading, time, uuid
@@ -181,7 +182,7 @@ class Engine:
             import episode_clips
             titles,cover=episode_clips.clip_headlines(captions,'Gameplay',title)
             title=titles[0]
-            values=dict(title=title,title_options=titles,description='Momento da minha live.',
+            values=dict(title=title,title_options=titles,description=description_with_promotion('Momento da minha live.'),
                 hashtags=['#SPANKATV','#Gameplay'],tags=['SPANKATV','Gameplay'],
                 format='short' if duration<=180 else 'long',mode='authorized',source_workflow='local',
                 media_rights='user_managed',rights_note='',voice='original',preserve_voice=True,

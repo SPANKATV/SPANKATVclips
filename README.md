@@ -1,4 +1,4 @@
-# SPANKATVclips v0.3.3
+# SPANKATVclips v0.3.4
 
 Complemento desktop do Creator para marcar e recortar trechos de VOD por voz ou manualmente. Não depende dos créditos da conversa do ChatGPT.
 
@@ -41,3 +41,6 @@ Microfone: nesta instalação a captura está fixada no Microfone USB Audio Devi
 
 ## Atualização 0.3.3
 Variações explícitas para iniciar/retomar (bora timer, liga o timer, dá play), pausar (segura o timer, pausa aí) e zerar/esconder (reseta, apaga o timer). Lista completa em timer_commands.py. Vamo lá não é comando. Cinco testes passaram, incluindo frases negativas e conversas. Reconhecimento real ainda pode errar; testar com a própria voz.
+
+## Atualização 0.3.4
+Pausa o contador ao reconhecer Clip ChatGPT. Aviso transparente abaixo do timer: Preparando, Clipado somente após concluir o corte, ou erro. Adiciona divulgação SPANKATV às descrições dos próximos envios preservando texto e hashtags, sem duplicar o bloco. Reconhecimento rápido aceita reset/zero; reseta depende da transcrição alternativa. Ganho moderado apenas na transcrição local para falas baixas, sem alterar OBS. Seis testes passaram; reconhecimento com voz real ainda exige conferência. Descrições já publicadas não são alteradas automaticamente.

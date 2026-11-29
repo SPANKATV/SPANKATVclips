@@ -1,3 +1,4 @@
+from publication_text import description_with_promotion
 """Use Creator review, account selection and private-upload reservation unchanged."""
 from pathlib import Path
 import math,time
@@ -41,7 +42,7 @@ class Bridge:
             from clip_cleanup import reject_and_purge
             job=next(j for j in self.engine.journal.list() if j['id']==body['id'])
             reject_and_purge(self.engine,self.db,self.data,job,item);return {'ok':True,'deleted':True}
-        title=str(body.get('title') or item['title']).strip()[:100];description=str(body.get('description') if 'description' in body else item.get('description',''))[:5000]
+        title=str(body.get('title') or item['title']).strip()[:100];description=description_with_promotion(body.get('description') if 'description' in body else item.get('description',''))
         if self.db.receipt(identifier,'youtube'):raise ValueError('Já existe um envio para esta versão. Confira antes de tentar novamente.')
         if title!=item['title'] or description!=item.get('description',''):
             item=self.db.update(identifier,{'title':title,'description':description},edit=True,expected=item['revision'])

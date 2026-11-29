@@ -29,6 +29,12 @@ class TimerOverlay:
         shadows=[canvas.create_text(140+x,38+y,text='00:00',fill='#101010',font=('Consolas',38,'bold')) for x,y in [(-2,0),(2,0),(0,-2),(0,2)]]
         digits=canvas.create_text(140,38,text='00:00',fill='#d3ff88',font=('Consolas',38,'bold'))
         watch=Stopwatch();drag={}
+        notice=tk.Toplevel(self.root);notice.overrideredirect(True);notice.attributes('-topmost',True);notice.configure(bg=transparent);notice.attributes('-transparentcolor',transparent);notice.withdraw()
+        label=tk.Label(notice,text='',font=('Consolas',18,'bold'),fg='#d3ff88',bg=transparent);label.pack()
+        notice_until=[0.]
+        def show_notice(text,seconds):
+            label.configure(text=text);notice_until[0]=time.monotonic()+seconds;notice.deiconify();notice.attributes('-topmost',True)
+
         def begin(e):drag.update(x=e.x_root-self.root.winfo_x(),y=e.y_root-self.root.winfo_y())
         def move(e):self.root.geometry(f'+{max(0,e.x_root-drag.get("x",0))}+{max(0,e.y_root-drag.get("y",0))}')
         for widget in [self.root,*self.root.winfo_children()]:
@@ -37,7 +43,11 @@ class TimerOverlay:
             try:
                 while True:
                     action=self.commands.get_nowait()
-                    if action=='hide':self.root.withdraw()
+                    if action=='clip_pending':
+                        watch.pause();show_notice('Preparando…',120)
+                    elif action=='clip_ready':show_notice('Clipado ✓',7)
+                    elif action=='clip_failed':show_notice('Erro ao clipar',9)
+                    elif action=='hide':self.root.withdraw()
                     elif action=='delete':watch.pause();watch.elapsed=0.;self.root.withdraw()
                     elif action=='close':self.root.destroy();return
                     else:
@@ -46,6 +56,8 @@ class TimerOverlay:
                         elif action=='reset':watch.reset()
                         else:watch.start()
             except queue.Empty:pass
+            if time.monotonic()<notice_until[0]:notice.geometry(f'+{self.root.winfo_x()}+{self.root.winfo_y()+80}')
+            else:notice.withdraw()
             for item in [*shadows,digits]:canvas.itemconfigure(item,text=watch.text())
             self.root.after(100,tick)
         tick();self.root.mainloop()
@@ -65,7 +77,7 @@ if __name__=='__main__':
         def reader():
             for line in sys.stdin:
                 action=line.strip()
-                if action in ('start','pause','reset','hide','delete'):overlay.send(action)
+                if action in ('start','pause','reset','hide','delete','clip_pending','clip_ready','clip_failed'):overlay.send(action)
             overlay.send('close')
         reader_thread=threading.Thread(target=reader,daemon=True);reader_thread.start()
         reader_thread.join()
