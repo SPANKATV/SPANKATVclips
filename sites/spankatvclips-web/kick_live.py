@@ -2,9 +2,9 @@
 import re,requests,time
 from datetime import datetime,timezone
 from urllib.parse import urljoin
-ALLOWED=(30,60,90,120,150,180)
+ALLOWED=tuple(range(15,181,15))
 def snapshot(seconds):
-    if type(seconds) not in (int,float) or seconds not in ALLOWED:raise ValueError('Escolha um dos botões de 30 a 180 segundos.')
+    if type(seconds) not in (int,float) or seconds not in ALLOWED:raise ValueError('Escolha um dos botões de 15 a 180 segundos.')
     clicked_at=time.time()
     response=requests.get('https://kick.com/api/v1/channels/spanka-tv',timeout=20);response.raise_for_status();channel=response.json()
     live=channel.get('livestream')

@@ -380,11 +380,11 @@ $('addClip').onclick=async()=>{
 // Explicit clip durations replace voice-triggered clip requests.
 command=function(text){handleTimerCommand(text)};
 const quickClips=document.createElement('div');quickClips.className='quick-clips';quickClips.setAttribute('aria-label','Duração do clipe KICK');
-for(const [duration,label] of [[30,'Clip 30s'],[60,'Clip 1min'],[90,'Clip 1min30s'],[120,'Clip 2min'],[150,'Clip 2min30s'],[180,'Clip 3min · máximo']]){
+for(const [duration,label] of [[15,'Clip 15s'],[30,'Clip 30s'],[45,'Clip 45s'],[60,'Clip 1min'],[75,'Clip 1min15s'],[90,'Clip 1min30s'],[105,'Clip 1min45s'],[120,'Clip 2min'],[135,'Clip 2min15s'],[150,'Clip 2min30s'],[165,'Clip 2min45s'],[180,'Clip 3min · máximo']]){
  const button=document.createElement('button');button.className='primary';button.textContent=label;button.dataset.clipSeconds=String(duration);button.onclick=()=>routeClip(duration);quickClips.append(button);
 }
 $('create').before(quickClips);$('create').hidden=true;$('command').hidden=true;document.querySelector('label[for="command"]')?.setAttribute('hidden','');
-const voiceTitle=document.querySelector('.voice-title h3');if(voiceTitle)voiceTitle.textContent='Cortes pelos botões';const voiceHint=document.querySelector('.voice-title p');if(voiceHint)voiceHint.textContent='Escolha de 30 segundos a 3 minutos. Voz permanece somente para o timer.';
+const voiceTitle=document.querySelector('.voice-title h3');if(voiceTitle)voiceTitle.textContent='Cortes pelos botões';const voiceHint=document.querySelector('.voice-title p');if(voiceHint)voiceHint.textContent='Escolha de 15 segundos a 3 minutos, em intervalos de 15 segundos.';
 
 // Manual-only operation requested by the user.
 command=function(){};handleTimerCommand=function(){return false};sendTimerOverlay=async function(){};
