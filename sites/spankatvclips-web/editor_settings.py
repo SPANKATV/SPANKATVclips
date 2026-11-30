@@ -8,7 +8,7 @@ def validate(values):
     for k in DEFAULT:
         if k in values:result[k]=values[k]
     if result['caption_font'] not in media.CAPTION_FONTS or result['caption_color'] not in media.CAPTION_COLORS:raise ValueError('Estilo de legenda inválido.')
-    if result['framing'] not in ('fit','blur','center','left','right','spanka_face_top'):raise ValueError('Enquadramento inválido.')
+    if result['framing'] not in ('fit','blur','center','left','right','spanka_face_top','spanka_face_top_wide'):raise ValueError('Enquadramento inválido.')
     result['zoom']=float(result['zoom'])
     if not math.isfinite(result['zoom']) or not 1<=result['zoom']<=1.25:raise ValueError('Zoom deve ficar entre 1 e 1,25.')
     if not all(type(result[k]) is bool for k in ('caption_panel','captions')):raise ValueError('Opção inválida.')

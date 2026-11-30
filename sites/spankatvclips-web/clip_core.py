@@ -77,7 +77,7 @@ class Engine:
         with self.asr_lock:
             if self.model is None:
                 self.notify('Carregando reconhecimento local de voz…')
-                self.model=WhisperModel('small',device='cpu',compute_type='int8',cpu_threads=2,
+                self.model=WhisperModel('small',device='cpu',compute_type='int8',cpu_threads=1,
                     download_root=str(PROCESSOR/'data/models'),local_files_only=True)
             segments,_=self.model.transcribe(str(path),language='pt',beam_size=2,word_timestamps=True,vad_filter=True)
             return [{'text':w.word.strip(),'start':w.start,'end':w.end} for s in segments for w in (s.words or [])]

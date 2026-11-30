@@ -192,7 +192,7 @@ async function syncEditor(){
   const r=await fetch('/api/gameplay',{method:'POST',headers:{'Content-Type':'application/json','X-Spanka-Token':editorToken},body:JSON.stringify({slug:c.slug,vodUrl:c.vodUrl,start:c.start,end:c.end})});
   const data=await r.json();if(!r.ok){c.error=data.error;continue}c.editorId=data.id;c.captureState='editing';c.error='Trecho na fila do editor Creator. A prévia aparecerá aqui.';save();
  }
- const response=await fetch('/api/jobs',{headers:{'X-Spanka-Token':editorToken},cache:'no-store'});if(!response.ok)return;
+ const response=await fetch('/api/jobs',{headers:{'X-Spanka-Token':editorToken},cache:'no-store'});if(!response.ok){if([401,403].includes(response.status))editorToken='';return}
  const serverJobs=await response.json();const activeJobIds=new Set(serverJobs.filter(j=>!j.deleted).map(j=>j.id));clips=clips.filter(c=>!c.editorId||activeJobIds.has(c.editorId));
  for(const job of serverJobs){
   if(job.deleted)continue;
@@ -200,7 +200,7 @@ async function syncEditor(){
   c.hasPreview=job.hasPreview;c.editorId=job.id;c.vodUrl=job.vodUrl||c.vodUrl;c.start=job.start??c.start;c.end=job.end??c.end;
   c.creatorId=job.creatorId;c.description=job.description;c.post=job.post;if(job.post?.state==='uploaded')c.state='sent';c.creatorState=job.creatorState;if(job.creatorState==='rejected')c.state='rejected';c.titleOptions=job.titleOptions;
   if(!c.titleEdited&&job.title)c.title=job.title;
-  if(job.state==='ready'){c.captureState='ready';c.previewUrl='/api/preview/'+job.id;c.error=job.message||'Corte pronto. Assista antes de aprovar.';c.creatorId=job.creatorId}
+  if(job.state==='ready'){c.captureState='ready';c.previewUrl='/api/preview/'+job.id+'?revision='+encodeURIComponent(job.revision||0);c.error=job.message||'Corte pronto. Assista antes de aprovar.';c.creatorId=job.creatorId}
   else if(['error','interrompido'].includes(job.state)){c.captureState='failed';c.error=job.message}
   else{c.captureState='editing';c.error=job.message||'Na fila…'}
  }
@@ -395,17 +395,17 @@ const clipProgress=document.createElement('section');clipProgress.className='cli
 const progressLabel=document.createElement('strong');const progressBar=document.createElement('progress');progressBar.max=100;progressBar.setAttribute('aria-label','Progresso do corte');const progressDetail=document.createElement('small');
 clipProgress.append(progressLabel,progressBar,progressDetail);document.querySelector('main header').after(clipProgress);
 function showClipProgress(message,value=null,state='working'){
- clipProgress.hidden=false;clipProgress.dataset.state=state;progressLabel.textContent=state==='sent'?'✓ Enviado privado ao YouTube':state==='ready'?'✓ Pronto para revisar':state==='error'?'Não foi possível concluir':'Preparando seu clipe…';progressDetail.textContent=message;
+ clipProgress.hidden=false;clipProgress.dataset.state=state;progressLabel.textContent=state==='reconnecting'?'Reconectando ao motor…':state==='sent'?'✓ Enviado privado ao YouTube':state==='ready'?'✓ Pronto para revisar':state==='error'?'Não foi possível concluir':'Preparando seu clipe…';progressDetail.textContent=message;
  if(Number.isFinite(value)){progressBar.value=Math.max(0,Math.min(100,value))}else progressBar.removeAttribute('value');
 }
 let progressPolling=false;
 async function pollClipProgress(){
  if(progressPolling||kickRequestBusy)return;progressPolling=true;
  try{
-  if(!editorToken)return;
-  const r=await fetch('/api/jobs',{headers:{'X-Spanka-Token':editorToken},cache:'no-store'});if(!r.ok)throw Error();const jobs=await r.json();
+  if(!editorToken){const h=await fetch('/api/engine',{cache:'no-store'});if(!h.ok)throw Error();editorToken=(await h.json()).token;if(!editorToken)throw Error()}
+  const r=await fetch('/api/jobs',{headers:{'X-Spanka-Token':editorToken},cache:'no-store'});if(!r.ok){if([401,403].includes(r.status))editorToken='';throw Error()}const jobs=await r.json();
   const active=jobs.find(j=>['queued','rendering'].includes(j.state)&&!j.deleted);const id=localStorage.getItem('spanka-active-progress');const job=active||jobs.find(j=>j.id===id);
-  if(!job)return;
+  if(!job){clipProgress.hidden=true;localStorage.removeItem('spanka-active-progress');return}
   if(active)localStorage.setItem('spanka-active-progress',active.id);
   if(job.state==='sent'){
    showClipProgress('Envio concluído. Abra o vídeo privado na aba Enviados.',100,'sent');
@@ -413,6 +413,6 @@ async function pollClipProgress(){
   else if(job.state==='ready')showClipProgress('Seu clipe está na fila. Assista e confirme o envio quando quiser.',100,'ready');
   else if(['error','interrompido'].includes(job.state))showClipProgress(job.message||'Confira a fila e tente novamente.',0,'error');
   else showClipProgress(job.message||'Pedido na fila…',typeof job.progress==='number'?job.progress:null);
- }catch{if(localStorage.getItem('spanka-active-progress'))showClipProgress('Conexão com o motor interrompida. Tentando reconectar…',null,'error')}finally{progressPolling=false}
+ }catch{if(localStorage.getItem('spanka-active-progress'))showClipProgress('Aguardando o motor responder. Seus clipes continuam na fila.',null,'reconnecting')}finally{progressPolling=false}
 }
 setInterval(pollClipProgress,1500);pollClipProgress();

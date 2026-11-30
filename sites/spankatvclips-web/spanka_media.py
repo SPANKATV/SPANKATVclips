@@ -2,6 +2,16 @@
 from pathlib import Path
 import difflib,hashlib,json,math,os,re,subprocess,textwrap,unicodedata
 import av,imageio_ffmpeg
+from functools import lru_cache
+
+@lru_cache(maxsize=1)
+def nvenc_available():
+    import tempfile
+    try:
+        with tempfile.TemporaryDirectory(prefix='spanka-encoder-') as tmp:
+            run(['-f','lavfi','-i','color=s=256x256:r=30','-t','0.2','-c:v','h264_nvenc','-preset','p3','-an',Path(tmp)/'probe.mp4'])
+        return True
+    except ValueError:return False
 
 BAOSHUN_TRACK='baoshunmusic-dark-electronic-207913.mp3'
 AUTHORIAL_VOICE='antonio_online'
@@ -52,10 +62,13 @@ def quality_report(path, expected_duration, width=1080, height=1920, expect_audi
 def run(args):
     args=list(map(str,args))
     result=subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(),'-hide_banner','-loglevel','error','-y',
-        '-threads','2','-filter_threads','1','-filter_complex_threads','1',*args[:-1],'-threads','2',args[-1]],
+        '-threads','1','-filter_threads','1','-filter_complex_threads','1',*args[:-1],'-threads','1',args[-1]],
         capture_output=True,encoding='utf-8',errors='replace',
         creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0))
-    if result.returncode:raise ValueError('O processamento do vídeo falhou. Confira o arquivo de origem e o intervalo escolhido.')
+    if result.returncode:
+        try:Path(args[-1]).with_suffix('.render-error.log').write_text(result.stderr,encoding='utf-8')
+        except OSError:pass
+        raise ValueError('O processamento do vídeo falhou. Fonte preservada; diagnóstico salvo junto da prévia.')
 def digest(path):
     h=hashlib.sha256()
     with Path(path).open('rb') as f:
@@ -69,19 +82,32 @@ def asstime(sec):
 CAPTION_FONTS=('Arial','Montserrat','Bebas Neue')
 CAPTION_COLORS={'cyan':'&H00FFFF00','yellow':'&H0000FFFF','pink':'&H00D960FF','white':'&H00FFFFFF'}
 
-def visual_filter(info,width,height,framing='fit',zoom=1.0):
-    if framing=='spanka_face_top' and width<height:
+def visual_filter(info,width,height,framing='fit',zoom=1.0,webcam_region=None):
+    if framing in ('spanka_face_top','spanka_face_top_wide','face_top_region') and width<height:
         # Calibrated against SPANKATV's 16:9 broadcast: camera at bottom left.
         if abs(info['width']/info['height']-16/9)>.03:
             raise ValueError('O modelo de webcam precisa de uma fonte horizontal 16:9.')
         even=lambda n:max(2,int(n)//2*2)
-        x,y,w,h=[even(v) for v in (info['width']*20/1280,info['height']*505/720,info['width']*120/1280,info['height']*215/720)]
+        region=(0,512,358,200) if framing=='spanka_face_top_wide' else (20,505,120,215)
+        if framing=='face_top_region':
+            if not isinstance(webcam_region,(list,tuple)) or len(webcam_region)!=4:raise ValueError('Área de webcam não confirmada.')
+            a,b,c,d=webcam_region
+            if min(a,b)<0 or min(c,d)<=0 or a+c>1.00001 or b+d>1.00001:raise ValueError('Área de webcam inválida.')
+            region=(a*1280,b*720,c*1280,d*720)
+        x,y,w,h=[even(v) for v in (info['width']*region[0]/1280,info['height']*region[1]/720,info['width']*region[2]/1280,info['height']*region[3]/720)]
+        shift=32 if x+w<=info['width']*.35 else -32 if x>=info['width']*.65 else 0
+        game_crop=f"crop=1080:1320:x='min(max((iw-ow)/2+({shift}),0),iw-ow)':y=0"
+        if w/h>=1.4:
+            return (f'split=2[game][cam];[cam]crop={w}:{h}:{x}:{y},'
+                    'scale=1080:600:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:600,setsar=1[top];'
+                    '[game]scale=1080:1320:force_original_aspect_ratio=increase:flags=lanczos,'
+                    f'{game_crop},setsar=1[bottom];[top][bottom]vstack=inputs=2')
         return (f'split=3[game][cam][wash];[cam]crop={w}:{h}:{x}:{y},'
                 'scale=1080:600:force_original_aspect_ratio=decrease:flags=lanczos[face];'
                 f'[wash]crop={w}:{h}:{x}:{y},scale=1080:600:force_original_aspect_ratio=increase,'
                 'crop=1080:600,boxblur=24:2[back];[back][face]overlay=(W-w)/2:(H-h)/2,setsar=1[top];'
                 '[game]scale=1080:1320:force_original_aspect_ratio=increase:flags=lanczos,'
-                'crop=1080:1320,setsar=1[bottom];[top][bottom]vstack=inputs=2')
+                f'{game_crop},setsar=1[bottom];[top][bottom]vstack=inputs=2')
     if framing=='blur':
         return (f'split[background][picture];[background]scale={width}:{height}:force_original_aspect_ratio=increase,'
                 f'crop={width}:{height},boxblur=24:2[back];[picture]scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2[front];'
@@ -284,7 +310,7 @@ def render(item,source,folder,shared,progress):
         else:
             segments=caption_segments(audio,folder,shared/'data/models',item.get('translate_captions',False),item.get('script','') if voice!='original' else '')
     width,height=(1080,1920) if item['format']=='short' else (1920,1080)
-    filters=visual_filter(info,width,height,item.get('framing','fit'),float(item.get('zoom',1)))+f',tpad=stop_mode=clone:stop_duration={duration:.3f}'
+    filters=visual_filter(info,width,height,item.get('framing','fit'),float(item.get('zoom',1)),item.get('webcam_region'))+f',tpad=stop_mode=clone:stop_duration={duration:.3f}'
     if segments:
         if item.get('caption_panel'):filters+=f',drawbox=x=0:y=ih*0.76:w=iw:h=ih*0.14:color=0x11121d:t=fill'
         subtitle=folder/'captions.ass';make_ass(subtitle,segments,width,height,item.get('caption_font','Montserrat'),item.get('caption_color','cyan'))
@@ -307,10 +333,14 @@ def render(item,source,folder,shared,progress):
         else:
             maps=['-filter_complex',music,'-map','0:v:0','-map','[m]']
     output=folder/'output.mp4';progress('Exportando a prévia para revisão…',72)
-    encoding=(['-c:v','h264_nvenc','-preset','p5','-rc','vbr','-cq','18','-b:v','0']
-              if os.getenv('CREATOR_VIDEO_ENCODER')=='h264_nvenc'
+    use_nvenc=os.getenv('CREATOR_VIDEO_ENCODER')!='libx264' and nvenc_available()
+    encoding=(['-c:v','h264_nvenc','-preset','p3','-rc','vbr','-cq','18','-b:v','0']
+              if use_nvenc
               else ['-c:v','libx264','-preset','veryfast','-crf','17'])
-    run([*inputs,'-vf',filters,*maps,'-t',duration,*encoding,'-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',output])
+    try:run([*inputs,'-vf',filters,*maps,'-t',duration,*encoding,'-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',output])
+    except ValueError:
+        if not use_nvenc:raise
+        run([*inputs,'-vf',filters,*maps,'-t',duration,'-c:v','libx264','-preset','veryfast','-crf','17','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',output])
     progress('Criando a thumbnail…',94)
     thumbnail(source,folder/'thumbnail.jpg',item.get('thumbnail_text') or item['title'],max(0,min(start+2,end-.2)),shared/'fonts')
     clip.unlink(missing_ok=True)

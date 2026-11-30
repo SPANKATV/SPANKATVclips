@@ -20,8 +20,9 @@ from timer_overlay import RemoteTimerOverlay as TimerOverlay
 class DisabledOverlay:
     process=None
     def send(self,action):pass
-OVERLAY=DisabledOverlay()
-VOICE=VoiceListener(ENGINE,on_timer=OVERLAY.send)
+OVERLAY=TimerOverlay()
+from timer_voice import TimerVoice
+VOICE=TimerVoice(on_timer=OVERLAY.send,transcribe=ENGINE.transcribe)
 PORT=int(os.getenv('SPANKACLIPS_PORT','8878'))
 from creator_bridge import Bridge
 BRIDGE=Bridge(ENGINE,POOL,ROOT.parents[1]/'studio/processor/data/creator')
@@ -258,6 +259,6 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError,KeyError,TypeError) as exc:self.json({'error':str(exc)},400)
 if __name__=='__main__':
     server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
-    # Manual buttons only: microphone listener intentionally disabled.
+    VOICE.start()  # Voice controls the stopwatch only. Clips remain manual.
     print(f'SPANKATVclips: http://127.0.0.1:{PORT}',flush=True)
     server.serve_forever()
