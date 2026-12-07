@@ -1,0 +1,11 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const src=fs.readFileSync(__dirname+'/dist/app.js','utf8');
+let renders=0,stored;
+const ctx={clips:[{title:'Antes'}],c:null,input:{value:'Título editado'},localStorage:{setItem:(k,v)=>stored=JSON.parse(v)},render:()=>renders++};ctx.c=ctx.clips[0];vm.createContext(ctx);
+vm.runInContext(src.match(/function save\(repaint=true\)\{[^\n]+/)[0],ctx);
+const handler=src.match(/input.oninput=\(\)=>\{([^}]+)\}/)[1];
+vm.runInContext(handler,ctx);
+assert.equal(renders,0,'Typing must preserve the button DOM until its first click');assert.equal(stored[0].title,'Título editado');
+assert(!src.includes('input.onchange=()=>{c.title=input.value;c.titleEdited=true;save()}'));
+assert(src.includes("syncVersion!==editorMutationVersion||document.activeElement?.matches('#clipList input')"));
+console.log('PASS: title edits preserve Approve/Banner buttons and stale polls cannot erase active input.');

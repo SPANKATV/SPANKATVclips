@@ -1,11 +1,18 @@
+// A stalled HTTP connection must never lock all capture buttons indefinitely.
+const browserFetch=window.fetch.bind(window);
+async function fetch(url,options={}){
+ const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),String(url).includes('/api/kick/')?100000:20000);
+ try{return await browserFetch(url,{...options,signal:options.signal||controller.signal})}
+ finally{clearTimeout(timeout)}
+}
 const $=id=>document.getElementById(id);let seconds=null,filter='review';let clips=JSON.parse(localStorage.getItem('spanka-clips')||'[]').filter(c=>c.state!=='rejected'||c.post?.remote_id);localStorage.setItem('spanka-clips',JSON.stringify(clips));
 function toast(text){$('toast').textContent=text;$('toast').hidden=false;setTimeout(()=>$('toast').hidden=true,6500)}
 function tab(name){document.querySelectorAll('.tab').forEach(e=>e.hidden=e.id!==name);document.querySelectorAll('[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===name));$('breadcrumb').textContent=name==='clips'?'Meus clipes':'Estúdio';render()}
 document.querySelectorAll('[data-tab]').forEach(e=>e.onclick=()=>tab(e.dataset.tab));
 document.querySelectorAll('[data-seconds]').forEach(e=>e.onclick=()=>{seconds=Number(e.dataset.seconds);document.querySelectorAll('[data-seconds]').forEach(b=>b.classList.toggle('selected',b===e))});
-function save(){localStorage.setItem('spanka-clips',JSON.stringify(clips));render()}
+function save(repaint=true){localStorage.setItem('spanka-clips',JSON.stringify(clips));if(repaint)render()}
 function slug(value){try{const u=new URL(value);if(u.protocol!=='https:')return null;if(u.hostname==='clips.twitch.tv')return /^[\w-]+$/.test(u.pathname.slice(1))?u.pathname.slice(1):null;if(['www.twitch.tv','twitch.tv'].includes(u.hostname)){const m=u.pathname.match(/^\/[\w]+\/clip\/([\w-]+)$/);return m?.[1]}return null}catch{return null}}
-function render(){ $('count').textContent=clips.filter(c=>c.state==='review').length;const list=$('clipList');list.replaceChildren();const visible=clips.filter(c=>c.state===filter);if(!visible.length){const e=document.createElement('div');e.className='empty-list';e.textContent='Nenhum clipe nesta seleção. Gere um na Twitch e adicione o link para revisar.';list.append(e)}for(const c of visible){const card=document.createElement('article');card.className='clip-card';const iframe=document.createElement('iframe');iframe.src=`https://clips.twitch.tv/embed?clip=${encodeURIComponent(c.slug)}&parent=${encodeURIComponent(location.hostname)}&autoplay=false`;iframe.title=c.title;iframe.allowFullscreen=true;card.append(iframe);const input=document.createElement('input');input.value=c.title;input.setAttribute('aria-label','Título do clipe');input.onchange=()=>{c.title=input.value;c.titleEdited=true;save()};card.append(input);const actions=document.createElement('div');actions.className='actions';for(const [label,state] of [['Aprovar','approved'],['Reprovar','rejected'],['Voltar à revisão','review']]){if(c.state===state)continue;const b=document.createElement('button');b.className=state==='approved'?'primary':'secondary';b.textContent=label;b.onclick=()=>{c.state=state;save()};actions.append(b)}const a=document.createElement('a');a.href=c.url;a.target='_blank';a.rel='noopener';a.textContent='Abrir na Twitch ↗';actions.append(a);card.append(actions);list.append(card)}}
+function render(){ $('count').textContent=clips.filter(c=>c.state==='review').length;const list=$('clipList');list.replaceChildren();const visible=clips.filter(c=>c.state===filter);if(!visible.length){const e=document.createElement('div');e.className='empty-list';e.textContent='Nenhum clipe nesta seleção. Gere um na Twitch e adicione o link para revisar.';list.append(e)}for(const c of visible){const card=document.createElement('article');card.className='clip-card';const iframe=document.createElement('iframe');iframe.src=`https://clips.twitch.tv/embed?clip=${encodeURIComponent(c.slug)}&parent=${encodeURIComponent(location.hostname)}&autoplay=false`;iframe.title=c.title;iframe.allowFullscreen=true;card.append(iframe);const input=document.createElement('input');input.value=c.title;input.setAttribute('aria-label','Título do clipe');input.oninput=()=>{c.title=input.value;c.titleEdited=true;save(false)};card.append(input);const actions=document.createElement('div');actions.className='actions';for(const [label,state] of [['Aprovar','approved'],['Reprovar','rejected'],['Voltar à revisão','review']]){if(c.state===state)continue;const b=document.createElement('button');b.className=state==='approved'?'primary':'secondary';b.textContent=label;b.onclick=()=>{c.state=state;save()};actions.append(b)}const a=document.createElement('a');a.href=c.url;a.target='_blank';a.rel='noopener';a.textContent='Abrir na Twitch ↗';actions.append(a);card.append(actions);list.append(card)}}
 $('addClip').onclick=()=>{const value=$('clipUrl').value.trim(),id=slug(value);if(!id)return toast('Cole um link válido de clipe da Twitch.');if(clips.some(c=>c.slug===id))return toast('Esse clipe já está na sua lista.');clips.unshift({slug:id,url:value,title:'Meu momento da live',state:'review'});$('clipUrl').value='';save();tab('clips')};
 document.querySelectorAll('[data-filter]').forEach(e=>e.onclick=()=>{filter=e.dataset.filter;document.querySelectorAll('[data-filter]').forEach(b=>b.classList.toggle('active',b===e));render()});
 $('create').onclick=()=>{const channel=$('channel').value.trim();if(!/^\w{1,25}$/.test(channel))return toast('Confira o nome do canal Twitch.');window.open(`https://www.twitch.tv/${encodeURIComponent(channel)}/clip`,'_blank','noopener');toast(`Editor nativo aberto. Ajuste para ${seconds}s, finalize na Twitch e adicione o link aqui. Não há gravação no PC.`)};
@@ -183,9 +190,9 @@ async function monitorLive(){
 }
 setInterval(monitorLive,30000);monitorLive();
 
-let editorToken='',editorBusy=false;
+let editorToken='',editorBusy=false,editorMutationVersion=0;
 async function syncEditor(){
- if(editorBusy)return;editorBusy=true;const beforeSync=JSON.stringify(clips);
+ if(editorBusy||clips.some(c=>c.reviewBusy)||document.activeElement?.matches('#clipList input'))return;editorBusy=true;const beforeSync=JSON.stringify(clips),syncVersion=editorMutationVersion;
  try{
  if(!editorToken){const health=await fetch('/api/engine',{cache:'no-store'});if(!health.ok)return;editorToken=(await health.json()).token;if(!editorToken)return}
  for(const c of clips.filter(c=>c.kind==='gameplay'&&c.captureState==='awaiting_editor')){
@@ -193,12 +200,12 @@ async function syncEditor(){
   const data=await r.json();if(!r.ok){c.error=data.error;continue}c.editorId=data.id;c.captureState='editing';c.error='Trecho na fila do editor Creator. A prévia aparecerá aqui.';save();
  }
  const response=await fetch('/api/jobs',{headers:{'X-Spanka-Token':editorToken},cache:'no-store'});if(!response.ok){if([401,403].includes(response.status))editorToken='';return}
- const serverJobs=await response.json();const activeJobIds=new Set(serverJobs.filter(j=>!j.deleted).map(j=>j.id));clips=clips.filter(c=>!c.editorId||activeJobIds.has(c.editorId));
+ const serverJobs=await response.json();if(syncVersion!==editorMutationVersion||document.activeElement?.matches('#clipList input'))return;const activeJobIds=new Set(serverJobs.filter(j=>!j.deleted).map(j=>j.id));clips=clips.filter(c=>!c.editorId||activeJobIds.has(c.editorId));
  for(const job of serverJobs){
   if(job.deleted)continue;
   let c=clips.find(c=>c.slug===job.requestId);if(!c&&job.requestId){c={slug:job.requestId,url:'',kind:'gameplay',editorId:job.id,title:job.title||'Gameplay em preparação',state:'review',captureState:'editing',createdAt:Date.now()};clips.unshift(c)}if(!c)continue;
-  c.hasPreview=job.hasPreview;c.editorId=job.id;c.vodUrl=job.vodUrl||c.vodUrl;c.start=job.start??c.start;c.end=job.end??c.end;
-  c.creatorId=job.creatorId;c.description=job.description;c.post=job.post;if(job.post?.state==='uploaded')c.state='sent';c.creatorState=job.creatorState;if(job.creatorState==='rejected')c.state='rejected';c.titleOptions=job.titleOptions;
+  c.platform=job.platform;c.requestedSeconds=job.seconds;c.clickedAt=job.clickedAt;c.hasPreview=job.hasPreview;if(job.hasPreview)c.previewUrl='/api/preview/'+job.id+'?revision='+encodeURIComponent(job.revision||0);c.editorId=job.id;c.vodUrl=job.vodUrl||c.vodUrl;c.start=job.start??c.start;c.end=job.end??c.end;
+  c.creatorId=job.creatorId;c.description=job.description;c.post=job.post;if(job.post?.state==='uploaded')c.state='sent';c.creatorState=job.creatorState;if(['review','approved','rejected'].includes(job.creatorState)&&!job.post)c.state=job.creatorState;c.titleOptions=job.titleOptions;c.thumbnailOptions=job.thumbnailOptions||[];c.selectedThumbnail=job.selectedThumbnail;c.bannerApplied=job.bannerApplied;
   if(!c.titleEdited&&job.title)c.title=job.title;
   if(job.state==='ready'){c.captureState='ready';c.previewUrl='/api/preview/'+job.id+'?revision='+encodeURIComponent(job.revision||0);c.error=job.message||'Corte pronto. Assista antes de aprovar.';c.creatorId=job.creatorId}
   else if(['error','interrompido'].includes(job.state)){c.captureState='failed';c.error=job.message}
@@ -221,9 +228,8 @@ async function sendTimerOverlay(action){
 }
 
 $('updateApp').onclick=async()=>{
- if(!window.pywebview?.api?.update)return toast('O botão Atualizar instala versões no aplicativo desktop.');
- $('updateApp').disabled=true;toast('Conferindo atualizações no GitHub…');
- try{toast((await window.pywebview.api.update()).message)}catch{toast('Falha na atualização. Sua fila e conexão foram preservadas.')}finally{$('updateApp').disabled=false}
+ // Refresh the panel without changing any capture, queue, or publication.
+ location.reload();
 };
 let voiceCursor=0,nativeVoicePolling=false;
 async function desktopSession(){
@@ -253,8 +259,14 @@ $('saveStyle').onclick=async()=>{try{await editorRequest('POST',{caption_font:$(
 
 let sendingClip=null;
 async function reviewAction(c,action,extra={}){
- const r=await fetch('/api/review',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({id:c.editorId,action,title:c.title,...extra})});const data=await r.json();if(!r.ok)throw Error(data.error||'Não foi possível concluir.');return data;
+ if(c.reviewBusy)throw Error('Aguarde a ação atual terminar.');
+ if(!editorToken){const h=await fetch('/api/engine',{cache:'no-store'});editorToken=(await h.json()).token;}
+ c.reviewBusy=true;editorMutationVersion++;
+ try{
+  const r=await fetch('/api/review',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({id:c.editorId,action,title:c.title,...extra})});const data=await r.json();if(!r.ok)throw Error(data.error||'Não foi possível concluir.');return data;
+ }finally{c.reviewBusy=false;editorMutationVersion++}
 }
+
 const renderWithEditor=render;
 render=function(){renderWithEditor();const visible=clips.filter(c=>c.state===filter);[...$('clipList').querySelectorAll('.clip-card')].forEach((card,i)=>{
  const c=visible[i];if(!c.creatorId||!c.editorId)return;
@@ -279,7 +291,7 @@ $('create').onclick=manualCut;
 const renderBeforeOptionalEdit=render;
 render=function(){renderBeforeOptionalEdit();const visible=clips.filter(c=>c.state===filter);[...$('clipList').querySelectorAll('.clip-card')].forEach((card,i)=>{
  const c=visible[i];if(!c.creatorId||!c.editorId||c.captureState!=='ready'||c.post||c.state==='rejected')return;
- const button=document.createElement('button');button.className='secondary';button.textContent='Editar';button.onclick=async()=>{button.disabled=true;try{const r=await fetch('/api/edit-clip',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({id:c.editorId})});const data=await r.json();if(!r.ok)throw Error(data.error||'Falha ao editar');c.captureState='editing';c.state='review';c.error='Aplicando edição opcional…';save()}catch(e){toast(e.message);button.disabled=false}};card.append(button);
+ const button=document.createElement('button');button.className='secondary';button.textContent='Editar';button.onclick=async()=>{button.disabled=true;try{const r=await fetch('/api/edit-clip',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({id:c.editorId})});const data=await r.json();if(!r.ok)throw Error(data.error||'Falha ao editar');c.captureState='editing';c.state='review';c.error='Passando pelo motor de edição…';save()}catch(e){toast(e.message);button.disabled=false}};card.append(button);
 });};
 // One renderer and one classifier for every filter and count.
 render=function(){
@@ -296,27 +308,40 @@ render=function(){
   const state=Q.status(c),card=document.createElement('article');card.className='clip-card';card.dataset.clipId=c.slug;
   const badge=document.createElement('p');badge.className='micro';badge.textContent=labels[state];card.append(badge);
   if(state==='sent'){
-   const title=document.createElement('h3');title.textContent=c.title;card.append(title);const note=document.createElement('p');note.className='micro';note.textContent=c.post.local_cleaned?'Arquivos locais removidos. Histórico preservado.':'Enviado privado. Aguardando processamento para limpar os arquivos locais.';card.append(note);
-   const link=document.createElement('a');link.href='https://www.youtube.com/watch?v='+encodeURIComponent(c.post.remote_id);link.target='_blank';link.rel='noopener';link.textContent='Abrir vídeo privado no YouTube ↗';card.append(link);list.append(card);continue;
+   const title=document.createElement('h3');title.textContent=c.title;card.append(title);const note=document.createElement('p');note.className='micro';note.textContent=c.post.local_cleaned?'Arquivos locais removidos. Histórico preservado.':c.post.actual_privacy==='public'?'Publicado no YouTube. Arquivos locais preservados.':'Envio registrado no YouTube. Arquivos locais preservados até a confirmação.';card.append(note);
+   const link=document.createElement('a');link.href='https://www.youtube.com/watch?v='+encodeURIComponent(c.post.remote_id);link.target='_blank';link.rel='noopener';link.textContent='Abrir vídeo no YouTube ↗';card.append(link);list.append(card);continue;
   }
-  if(Q.playable(c)){
+  if(Q.playable(c)||(c.kind==='gameplay'&&c.hasPreview&&c.previewUrl)){
    if(c.kind==='gameplay'){
     const v=document.createElement('video');v.src=c.previewUrl;v.controls=true;v.preload='metadata';v.playsInline=true;v.style.cssText='width:100%;max-height:65vh;object-fit:contain;background:#000';const old=playing.get(c.slug);if(old){v.onloadedmetadata=()=>{v.currentTime=Math.min(old.time,v.duration||old.time);if(old.playing)v.play().catch(()=>{})}}card.append(v);
    }else{const frame=document.createElement('iframe');frame.src='https://clips.twitch.tv/embed?clip='+encodeURIComponent(c.slug)+'&parent='+encodeURIComponent(location.hostname)+'&autoplay=false';frame.allowFullscreen=true;frame.title=c.title;card.append(frame)}
   }
-  const input=document.createElement('input');input.value=c.title||'Corte do VOD';input.setAttribute('aria-label','Título do corte');input.onchange=()=>{c.title=input.value;c.titleEdited=true;save()};card.append(input);
+  const input=document.createElement('input');input.value=c.title||'Corte do VOD';input.setAttribute('aria-label','Título do corte');input.oninput=()=>{c.title=input.value;c.titleEdited=true;save(false)};card.append(input);
   const message=c.post?.error||c.error;if(message){const p=document.createElement('p');p.className='micro';p.textContent=message;card.append(p)}
   const actions=document.createElement('div');actions.className='actions';card.append(actions);
+  if(state==='pending'&&c.post){
+   const note=document.createElement('p');note.className='micro';note.textContent=c.post.error||c.post.cleanup_warning||'Envio aguardando confirmação. Confira o YouTube antes de reenviar.';card.append(note);
+   if(c.post.remote_id){const link=document.createElement('a');link.href='https://www.youtube.com/watch?v='+encodeURIComponent(c.post.remote_id);link.target='_blank';link.rel='noopener';link.textContent='Conferir no YouTube ↗';actions.append(link)}
+   if(c.hasPreview&&c.previewUrl)actions.append(button('Assistir prévia',()=>{const v=card.querySelector('video');if(v){v.scrollIntoView({block:'center'});v.play().catch(()=>toast('Use o botão de reprodução da prévia.'))}}));
+   actions.append(button('Conectar YouTube',()=>window.open('/api/youtube-connect','_blank','noopener')));
+   actions.append(button('Atualizar situação',()=>syncEditor()));
+  }
   if(state==='review'||state==='approved'){
    if(c.creatorId){
-    if(state==='review')actions.append(button('Aprovar',async()=>{try{await reviewAction(c,'approve');c.state='approved';c.creatorState='approved';save()}catch(e){toast(e.message)}},true));
-    actions.append(button('Editar',async()=>{try{const r=await fetch('/api/edit-clip',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({id:c.editorId})});const d=await r.json();if(!r.ok)throw Error(d.error);c.captureState='editing';c.creatorState='rendering';c.state='review';c.error='Aplicando edição opcional…';save()}catch(e){toast(e.message)}}));
+    if(state==='review')actions.append(button('Aprovar',async()=>{try{await reviewAction(c,'approve');c.state='approved';c.creatorState='approved';filter='approved';save()}catch(e){toast(e.message)}},true));
+    actions.append(button('Editar',()=>openTrimDialog(c,card.querySelector('video'))));
+    if(!c.bannerApplied){
+     const banner=button('Adicionar banner (+6s)',async()=>{banner.disabled=true;try{await reviewAction(c,'banner');c.state='review';c.creatorState='review';c.captureState='editing';c.error='Adicionando 6 segundos de banner ao final. Aguarde a nova prévia antes de enviar.';save()}catch(e){toast(e.message);banner.disabled=false}});
+     banner.disabled=['editing','processing','locating_vod'].includes(c.captureState);actions.append(banner);
+    }else{const note=document.createElement('p');note.className='micro';note.textContent='Banner aplicado: 6 segundos adicionados ao final.';card.append(note)}
+    actions.append(button('Passar pelo motor de edição',async()=>{try{const r=await fetch('/api/edit-clip',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({id:c.editorId})});const d=await r.json();if(!r.ok)throw Error(d.error);c.captureState='editing';c.creatorState='rendering';c.state='review';c.error='Passando pelo motor de edição…';save()}catch(e){toast(e.message)}}));
     actions.append(button('Enviar privado',()=>openPrivateDialog(c),true));
    }else if(state==='review')actions.append(button('Aprovar',()=>{c.state='approved';save()},true));
   }
   if(!c.post){
-   const reject=button('Reprovar',async()=>{reject.disabled=true;const video=card.querySelector('video');if(video){video.pause();video.removeAttribute('src');video.load()}try{if(c.creatorId)await reviewAction(c,'reject');clips=clips.filter(x=>x.slug!==c.slug);save()}catch(e){toast(e.message);reject.disabled=false}});reject.disabled=['editing','processing','locating_vod'].includes(c.captureState);actions.append(reject);
+   const reject=button('Reprovar',async()=>{reject.disabled=true;const video=card.querySelector('video');if(video){video.pause();video.removeAttribute('src');video.load()}try{if(c.creatorId)await reviewAction(c,'reject');else if(c.editorId){const r=await fetch('/api/discard-request',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({id:c.editorId})});if(!r.ok)throw Error((await r.json()).error)}clips=clips.filter(x=>x.slug!==c.slug);save()}catch(e){toast(e.message);reject.disabled=false}});reject.disabled=['editing','processing','locating_vod'].includes(c.captureState);actions.append(reject);
   }
+  if(state==='pending'&&c.captureState==='failed'&&c.platform==='kick'&&c.clickedAt&&!c.creatorId){actions.append(button('Recuperar este momento',async()=>{try{showClipProgress('Localizando o horário original no DVR KICK…');const r=await fetch('/api/kick/retry',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({id:c.editorId})});const d=await r.json();if(!r.ok)throw Error(d.error);localStorage.setItem('spanka-active-progress',d.id);await syncEditor();toast('Momento original recuperado. Preparando edição e prévia.')}catch(e){showClipProgress(e.message,null,'error');toast(e.message)}}))}
   if(state==='pending'&&c.captureState==='failed'&&c.vodUrl&&Number.isFinite(c.start)&&Number.isFinite(c.end)&&!c.post){actions.append(button('Tentar novamente',async()=>{try{const r=await fetch('/api/gameplay',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({slug:c.slug,vodUrl:c.vodUrl,start:c.start,end:c.end,retry:true})});const d=await r.json();if(!r.ok)throw Error(d.error);c.editorId=d.id;c.captureState='editing';c.error='Retomando corte…';save()}catch(e){toast(e.message)}}))}
   list.append(card);
  }
@@ -330,11 +355,12 @@ render();
 let kickRequestBusy=false;
 async function routeClip(duration){
  if(kickRequestBusy)return toast('Enviando o pedido anterior…');
+ localStorage.removeItem('spanka-active-progress');
  showClipProgress('Conectando à KICK e localizando o trecho…');
  kickRequestBusy=true;const buttons=[...document.querySelectorAll('[data-clip-seconds]')];buttons.forEach(b=>b.disabled=true);
  try{
   const health=await (await fetch('/api/engine',{cache:'no-store'})).json();editorToken=health.token;
-  const response=await fetch('/api/kick/live',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({seconds:duration,requestId:crypto.randomUUID()})});const data=await response.json();if(!response.ok)throw Error(data.error);
+  const response=await fetch('/api/kick/live',{method:'POST',headers:{'X-Spanka-Token':editorToken,'Content-Type':'application/json'},body:JSON.stringify({seconds:duration,requestId:crypto.randomUUID()})});const data=await response.json();if(!response.ok){if(data.id)localStorage.setItem('spanka-active-progress',data.id);throw Error(data.error)}
   localStorage.setItem('spanka-active-progress',data.id);
   showClipProgress('Pedido recebido. Baixando somente o trecho escolhido…');
   toast('Trecho KICK de '+duration+'s solicitado. Editor e legendas em preparação; aguarde a prévia.');tab('clips');await syncEditor();
@@ -393,22 +419,34 @@ $('gameTimer').hidden=true;document.querySelector('.voice')?.setAttribute('hidde
 // Persistent progress shown above both Studio and review views.
 const clipProgress=document.createElement('section');clipProgress.className='clip-progress';clipProgress.hidden=true;clipProgress.setAttribute('aria-live','polite');
 const progressLabel=document.createElement('strong');const progressBar=document.createElement('progress');progressBar.max=100;progressBar.setAttribute('aria-label','Progresso do corte');const progressDetail=document.createElement('small');
-clipProgress.append(progressLabel,progressBar,progressDetail);document.querySelector('main header').after(clipProgress);
+const progressDismiss=document.createElement('button');progressDismiss.className='secondary';progressDismiss.textContent='Fechar aviso';progressDismiss.type='button';
+progressDismiss.onclick=()=>{localStorage.removeItem('spanka-active-progress');clipProgress.hidden=true;};
+const progressRefresh=document.createElement('button');progressRefresh.className='secondary';progressRefresh.textContent='↻ Atualizar painel';progressRefresh.type='button';
+progressRefresh.onclick=async()=>{localStorage.removeItem('spanka-active-progress');clipProgress.hidden=true;await syncEditor();await pollClipProgress();};
+const progressActions=document.createElement('div');progressActions.className='actions';progressActions.append(progressRefresh,progressDismiss);
+clipProgress.append(progressLabel,progressBar,progressDetail,progressActions);document.querySelector('main header').after(clipProgress);
 function showClipProgress(message,value=null,state='working'){
  clipProgress.hidden=false;clipProgress.dataset.state=state;progressLabel.textContent=state==='reconnecting'?'Reconectando ao motor…':state==='sent'?'✓ Enviado privado ao YouTube':state==='ready'?'✓ Pronto para revisar':state==='error'?'Não foi possível concluir':'Preparando seu clipe…';progressDetail.textContent=message;
+ progressActions.hidden=!['error','reconnecting','ready','sent'].includes(state);
  if(Number.isFinite(value)){progressBar.value=Math.max(0,Math.min(100,value))}else progressBar.removeAttribute('value');
 }
 let progressPolling=false;
 async function pollClipProgress(){
  if(progressPolling||kickRequestBusy)return;progressPolling=true;
  try{
+  const requestedId=localStorage.getItem('spanka-active-progress');
   if(!editorToken){const h=await fetch('/api/engine',{cache:'no-store'});if(!h.ok)throw Error();editorToken=(await h.json()).token;if(!editorToken)throw Error()}
   const r=await fetch('/api/jobs',{headers:{'X-Spanka-Token':editorToken},cache:'no-store'});if(!r.ok){if([401,403].includes(r.status))editorToken='';throw Error()}const jobs=await r.json();
-  const active=jobs.find(j=>['queued','rendering'].includes(j.state)&&!j.deleted);const id=localStorage.getItem('spanka-active-progress');const job=active||jobs.find(j=>j.id===id);
+  const active=jobs.find(j=>j.state==='rendering'&&!j.deleted)||jobs.find(j=>j.state==='queued'&&!j.deleted);const id=localStorage.getItem('spanka-active-progress');const job=active||jobs.find(j=>j.id===id);
+  if(kickRequestBusy||(!active&&id!==requestedId))return;
   if(!job){clipProgress.hidden=true;localStorage.removeItem('spanka-active-progress');return}
+  if(job.deleted||['recovered','rejected','cancelled','canceled','discarded','removed'].includes(job.state)){
+   clipProgress.hidden=true;if(id===job.id)localStorage.removeItem('spanka-active-progress');return;
+  }
   if(active)localStorage.setItem('spanka-active-progress',active.id);
   if(job.state==='sent'){
    showClipProgress('Envio concluído. Abra o vídeo privado na aba Enviados.',100,'sent');
+   localStorage.removeItem('spanka-active-progress');
   }
   else if(job.state==='ready')showClipProgress('Seu clipe está na fila. Assista e confirme o envio quando quiser.',100,'ready');
   else if(['error','interrompido'].includes(job.state))showClipProgress(job.message||'Confira a fila e tente novamente.',0,'error');
@@ -416,3 +454,28 @@ async function pollClipProgress(){
  }catch{if(localStorage.getItem('spanka-active-progress'))showClipProgress('Aguardando o motor responder. Seus clipes continuam na fila.',null,'reconnecting')}finally{progressPolling=false}
 }
 setInterval(pollClipProgress,1500);pollClipProgress();
+function openTrimDialog(c,oldVideo){
+ oldVideo?.pause();const dialog=document.createElement('dialog');dialog.className='trim-dialog';
+ const title=document.createElement('h2');title.textContent='Ajustar seu clipe';
+ const video=document.createElement('video');video.src=c.previewUrl;video.controls=true;video.preload='metadata';video.playsInline=true;
+ const start=document.createElement('input'),end=document.createElement('input');for(const el of [start,end]){el.type='range';el.min=0;el.step=.1;el.disabled=true}start.setAttribute('aria-label','Início do corte');end.setAttribute('aria-label','Fim do corte');
+ const label=document.createElement('p'),note=document.createElement('p');note.textContent='Arraste início e fim para remover sobras. Para acrescentar tempo fora deste vídeo, é preciso buscar o VOD.';
+ let duration=0;let paintTimeline=()=>{};const stamp=s=>Math.floor(s/60)+':'+(s%60).toFixed(1).padStart(4,'0');
+ function update(which){let a=Number(start.value),b=Number(end.value);if(b-a<1){if(which===start)start.value=Math.max(0,b-1);else end.value=Math.min(duration,a+1)}a=Number(start.value);b=Number(end.value);paintTimeline();label.textContent='Início '+stamp(a)+' · Fim '+stamp(b)+' · Selecionado '+stamp(b-a);if(which)video.currentTime=which===start?a:Math.max(a,b-.5)}
+ video.onloadedmetadata=()=>{duration=video.duration;if(!Number.isFinite(duration)||duration<1)return;start.max=Math.max(0,duration-1);end.max=duration;start.value=0;end.value=duration;start.disabled=end.disabled=false;update()};
+ start.oninput=()=>update(start);end.oninput=()=>update(end);video.ontimeupdate=()=>{paintTimeline();if(!video.paused&&video.currentTime>=Number(end.value))video.pause()};
+ const preview=document.createElement('button');preview.textContent='Assistir seleção';preview.onclick=()=>{video.currentTime=Number(start.value);video.play().catch(()=>{})};
+ const cancel=document.createElement('button');cancel.textContent='Cancelar';cancel.onclick=()=>dialog.close();
+ const submit=document.createElement('button');submit.className='primary';submit.textContent='Salvar corte';submit.onclick=async()=>{submit.disabled=true;video.pause();try{const r=await fetch('/api/trim-clip',{method:'POST',headers:{'Content-Type':'application/json','X-Spanka-Token':editorToken},body:JSON.stringify({id:c.editorId,start:Number(start.value),end:Number(end.value)})});const d=await r.json();if(!r.ok)throw Error(d.error);localStorage.setItem('spanka-active-progress',c.editorId);c.captureState='editing';c.error='Ajustando intervalo…';dialog.close();save()}catch(e){note.textContent=e.message;submit.disabled=false}};
+ const track=document.createElement('div');track.className='trim-timeline';track.setAttribute('aria-label','Linha do tempo do corte');
+ const selection=document.createElement('div');selection.className='trim-selection';selection.title='Arraste para mover o trecho';
+ const left=document.createElement('button'),right=document.createElement('button');left.className='trim-handle trim-left';right.className='trim-handle trim-right';
+ for(const [handle,name] of [[left,'Início do corte'],[right,'Fim do corte']]){handle.type='button';handle.setAttribute('role','slider');handle.setAttribute('aria-label',name);handle.textContent='⠿'}
+ const cursor=document.createElement('div');cursor.className='trim-playhead';track.append(selection,left,right,cursor);
+ paintTimeline=()=>{if(!duration)return;const a=Number(start.value),b=Number(end.value);selection.style.left=left.style.left=(a/duration*100)+'%';selection.style.width=((b-a)/duration*100)+'%';right.style.left=(b/duration*100)+'%';cursor.style.left=(Math.min(duration,video.currentTime)/duration*100)+'%';for(const [h,v] of [[left,a],[right,b]]){h.setAttribute('aria-valuemin','0');h.setAttribute('aria-valuemax',String(duration));h.setAttribute('aria-valuenow',String(v));h.setAttribute('aria-valuetext',stamp(v))}};
+ function dragTimeline(handle,kind){handle.onpointerdown=e=>{if(!duration)return;e.preventDefault();e.stopPropagation();video.pause();handle.setPointerCapture(e.pointerId);const rect=track.getBoundingClientRect(),origin=e.clientX,initialStart=Number(start.value),initialEnd=Number(end.value);const move=ev=>{const delta=(ev.clientX-origin)/rect.width*duration;if(kind==='move'){const span=initialEnd-initialStart;const a=Math.max(0,Math.min(duration-span,initialStart+delta));start.value=a;end.value=a+span;update(start)}else{const value=Math.max(0,Math.min(duration,(ev.clientX-rect.left)/rect.width*duration));if(kind==='start'){start.value=Math.min(value,Number(end.value)-1);update(start)}else{end.value=Math.max(value,Number(start.value)+1);update(end)}}};handle.onpointermove=move;handle.onpointerup=handle.onpointercancel=()=>{handle.onpointermove=null;handle.onpointerup=null;handle.onpointercancel=null}}}
+ dragTimeline(left,'start');dragTimeline(right,'end');dragTimeline(selection,'move');
+ for(const [handle,input] of [[left,start],[right,end]])handle.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)||!duration)return;e.preventDefault();const step=e.shiftKey?1:.1;input.value=e.key==='Home'?0:e.key==='End'?duration:Number(input.value)+(e.key==='ArrowLeft'?-step:step);update(input)};
+ track.onclick=e=>{if(e.target!==track||!duration)return;const rect=track.getBoundingClientRect();video.currentTime=Math.max(0,Math.min(duration,(e.clientX-rect.left)/rect.width*duration));paintTimeline()};
+ const buttons=document.createElement('div');buttons.className='trim-buttons';buttons.append(preview,submit,cancel);dialog.append(title,video,track,label,buttons,note);dialog.onclose=()=>{video.pause();video.removeAttribute('src');video.load();dialog.remove()};document.body.append(dialog);dialog.showModal();
+}

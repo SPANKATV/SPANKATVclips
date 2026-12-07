@@ -3,7 +3,7 @@
  function playable(c){return c.kind==='gameplay'?c.captureState==='ready'&&c.hasPreview!==false&&!!c.previewUrl:!failed.has(c.captureState)&&!!c.url&&!!c.slug}
  function status(c){
   if(c.deleted||c.state==='rejected'||c.creatorState==='rejected')return 'deleted';
-  if(c.post?.state==='uploaded'&&c.post.remote_id&&c.post.actual_privacy==='private')return 'sent';
+  if(c.post?.state==='uploaded'&&c.post.remote_id)return 'sent';
   if(c.post||c.creatorState==='rendering'||!playable(c))return 'pending';
   return c.creatorState==='approved'||c.state==='approved'?'approved':'review';
  }

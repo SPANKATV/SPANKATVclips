@@ -1,6 +1,5 @@
 """Snapshot the current public KICK live edge; fetch only the selected interval."""
 import re,requests,time
-from datetime import datetime,timezone
 from urllib.parse import urljoin
 ALLOWED=tuple(range(15,181,15))
 def snapshot(seconds):
@@ -21,21 +20,8 @@ def snapshot(seconds):
     lengths=[float(n) for n in re.findall(r'#EXTINF:([0-9.]+)',playlist.text)];available=sum(lengths)
     # Snapshot includes only media available when clicked; never waits for future footage.
     if available+0.01<seconds:
-        # Live player often keeps <30s. Use the same active stream's public archive.
-        videos=requests.get('https://kick.com/api/v2/channels/spanka-tv/videos',timeout=20);videos.raise_for_status()
-        match=next((v for v in videos.json() if str(v.get('id'))==str(live['id'])),None)
-        uuid=(match or {}).get('video',{}).get('uuid')
-        if not uuid:raise ValueError('A KICK ainda não disponibilizou a gravação da live atual. Tente novamente em instantes.')
-        import kick_vod
-        archive=kick_vod.info('https://kick.com/spanka-tv/videos/'+uuid)
-        video=max(archive['formats'],key=lambda v:(v.get('height',0),v.get('fps',0),v.get('tbr',0)))
-        playlist=requests.get(video['url'],timeout=20);playlist.raise_for_status()
-        available=sum(float(n) for n in re.findall(r'#EXTINF:([0-9.]+)',playlist.text))
-        started=datetime.fromisoformat(match['start_time'].replace('Z','+00:00'))
-        if started.tzinfo is None:started=started.replace(tzinfo=timezone.utc)
-        requested_end=clicked_at-started.timestamp()
-        if available<requested_end-30:raise ValueError('A gravação KICK está atrasada mais de 30s; nenhum momento diferente foi substituído pelo pedido.')
-        available=min(available,requested_end)
-        if available<seconds:raise ValueError('A live KICK ainda não tem toda a duração solicitada.')
+        # The new KICK player exposes DVR through web.kick.com, not legacy VOD.source.
+        import kick_dvr
+        return kick_dvr.snapshot(seconds,clicked_at,live['id'])
     info={'formats':[video],'_playlist_snapshot':{'text':playlist.text,'url':playlist.url},'http_headers':{}}
     return info,available-seconds,{'live_id':str(live['id']),'height':video.get('height'),'fps':video.get('fps'),'clicked_at':clicked_at,'seconds':seconds}

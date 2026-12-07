@@ -12,8 +12,18 @@ class Bridge:
         job=next((j for j in self.engine.journal.list() if j['id']==job_id),None)
         if not job or not job.get('creator_id'):raise ValueError('Aguarde a prévia do editor ficar pronta.')
         return self.db.get(job['creator_id'])
+    def preview_path(self,job):
+        if job.get('creator_id'):
+            try:
+                item=self.db.get(job['creator_id'])
+                if item.get('output'):
+                    path=(self.data/item['output']).resolve()
+                    if path.is_file():return path
+            except ValueError:pass
+        return Path(job.get('output',''))
     def sync_sent(self,job,item,receipt):
         if not receipt or receipt.get('local_cleaned') or not receipt.get('remote_id') or receipt.get('state') not in ('uploaded','visibility_review'):return
+        if item.get('thumbnail_options') and not receipt.get('thumbnail_remote_reviewed'):return
         if time.time()-receipt.get('cleanup_checked_at',0)<30:return
         self.db.update_post(item['id'],'youtube',cleanup_checked_at=time.time())
         try:
@@ -35,9 +45,26 @@ class Bridge:
             except ValueError:return {'deleted':True}
         receipt=self.db.receipt(item['id'],'youtube');self.sync_sent(job,item,receipt)
         item=self.db.get(item['id']);receipt=self.db.receipt(item['id'],'youtube')
-        return {'title':item.get('title'),'description':item.get('description'),'hashtags':item.get('hashtags',[]),'titleOptions':item.get('title_options',[]),'creatorState':item['state'],'revision':item['revision'],'post':({k:receipt.get(k) for k in ('state','remote_id','error','requested_privacy','actual_privacy','processing_status','upload_status','local_cleaned','cleanup_warning')} if receipt else None)}
+        return {'title':item.get('title'),'description':item.get('description'),'hashtags':item.get('hashtags',[]),'titleOptions':item.get('title_options',[]),'thumbnailOptions':[],'selectedThumbnail':None,'bannerApplied':bool(item.get('channel_outro_applied')),'creatorState':item['state'],'revision':item['revision'],'post':({k:receipt.get(k) for k in ('state','remote_id','error','requested_privacy','actual_privacy','processing_status','upload_status','local_cleaned','cleanup_warning')} if receipt else None)}
     def action(self,body):
         item=self.item(body.get('id'));action=body.get('action');identifier=item['id']
+        if action=='banner':
+            import final_banner
+            prepared=final_banner.prepare(self,self.engine,body['id'])
+            self.engine.journal.update(body['id'],'rendering',message='Adicionando banner ao corte final…',progress=5)
+            def apply_banner():
+                try:
+                    final_banner.render(self,self.engine,body['id'],prepared)
+                except Exception as exc:
+                    self.engine.journal.update(body['id'],'ready',output=str(prepared[1].resolve()),progress=100,message='Não foi possível aplicar o banner. A prévia anterior foi preservada; tente novamente.',failure_type=type(exc).__name__)
+            try:
+                self.pool.submit(apply_banner)
+            except Exception:
+                self.engine.journal.update(body['id'],'ready',output=str(prepared[1].resolve()),progress=100,message='O motor não aceitou o banner. A prévia anterior foi preservada.')
+                raise ValueError('O motor não aceitou o banner. A prévia anterior foi preservada.')
+            return {'ok':True,'queued':True}
+        if action in ('generate_thumbnails','thumbnail'):
+            raise ValueError('O gerador automático de três capas foi removido. A thumbnail atual foi preservada.')
         if action=='restore':self.db.restore_rejected(identifier,item['revision']);return {'ok':True}
         if action=='reject':
             from clip_cleanup import reject_and_purge

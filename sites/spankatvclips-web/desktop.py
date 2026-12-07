@@ -76,16 +76,20 @@ def main():
             except Exception:time.sleep(.5)
         else:raise RuntimeError('O motor não iniciou. Confira a instalação do Creator.')
     api=Api(workspace)
-    window=webview.create_window('SPANKATVclips · Estúdio + KICK',BASE+'/?desktop=1',js_api=api,width=1180,height=820,min_size=(800,600),background_color='#11160f')
+    window=webview.create_window('SPANKATVclips · Estúdio + KICK',BASE+'/?desktop=1&ui=20261205',js_api=api,width=1180,height=820,min_size=(800,600),background_color='#11160f',focus=False)
     def ready():
         (root/'desktop-ready.txt').write_text('Interface estável iniciada; abas nativas desativadas',encoding='utf-8')
     try:
-        webview.start(func=ready,gui='edgechromium',private_mode=False,storage_path=str(Path.home()/'AppData/Local/SPANKATVclips/WebView'))
+        # Keep the recovered UI profile outside the served dist directory.
+        # The original profile is preserved; queue and OAuth live in the motor.
+        profile=root/'data/webview'
+        profile.mkdir(parents=True,exist_ok=True)
+        webview.start(func=ready,gui='edgechromium',private_mode=False,storage_path=str(profile))
     finally:
-        try:
-            request=urllib.request.Request(BASE+'/api/shutdown',data=b'{}',headers={'X-Spanka-Token':health['token'],'Origin':BASE,'Content-Type':'application/json'})
-            urllib.request.urlopen(request,timeout=3).close()
-        except Exception:pass
+        # Closing the view must not stop pending captures, banners or uploads.
+        # The local engine owns its durable queue and keeps running independently.
+        pass
+
 if __name__=='__main__':
     try:main()
     except Exception as exc:

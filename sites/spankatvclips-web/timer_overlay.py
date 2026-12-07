@@ -18,6 +18,7 @@ class Stopwatch:
 class TimerOverlay:
     def __init__(self):self.commands=queue.Queue();self.thread=None
     def send(self,action):
+        if action not in ('start','pause','reset','hide','delete','close'):return
         if not self.thread:
             self.thread=threading.Thread(target=self.run,daemon=True);self.thread.start()
         self.commands.put(action)
@@ -67,6 +68,7 @@ class TimerOverlay:
 class RemoteTimerOverlay:
     def __init__(self):self.process=None
     def send(self,action):
+        if action not in ('start','pause','reset','hide','delete','close'):return
         import subprocess,sys
         if self.process is None or self.process.poll() is not None:
             runtime=Path.home()/'AppData/Local/Programs/Python/Python312/python.exe'

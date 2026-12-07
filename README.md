@@ -54,3 +54,7 @@ Verificação: nove testes de pipeline, edição, KICK e HLS passaram; detecçã
 
 ## Atualização 0.3.8
 Webcam: detecta quadros horizontais/verticais nos quatro cantos e procura rostos persistentes na imagem inteira. Enquadra rosto acima da gameplay; sem detecção preserva composição. Player recebe versão da prévia para evitar mostrar arquivo antigo. Reconexão renova token local. Exportação testa NVENC local e usa aceleração quando disponível, com fallback CPU de uma thread. Timer por voz separado dos clipes manuais, com transcrição restrita aos comandos. Nove testes passaram, além de fontes reais e quatro posições de câmera. Prévias antigas e vídeos já enviados não são automaticamente substituídos. A revisão visual continua necessária.
+
+## Jogar sem live e instalar em outro PC
+Leia [TUTORIAL-AMIGOS.md](TUTORIAL-AMIGOS.md). Inclui os requisitos reais do Creator, contas próprias e a nova aba de cortes locais (15 segundos a 30 minutos; um ou dois cortes). A aba não inicia gravação automaticamente.
+

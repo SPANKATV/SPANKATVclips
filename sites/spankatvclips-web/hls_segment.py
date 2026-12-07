@@ -10,11 +10,15 @@ def remote(base,value):
 
 def slice_playlist(text,url,start,duration):
     if '#EXTINF:' not in text:raise ValueError('A plataforma não forneceu uma lista de segmentos do VOD.')
-    lines=text.splitlines();sequence=0;target=10;position=0.;selected=[];key=None;init=None;disc=0;first_disc=None;first_seq=None;first_start=None;length=None;pending=[]
+    lines=text.splitlines();sequence=0;target=10;position=0.;selected=[];key=None;init=None;disc=0;first_disc=None;first_seq=None;first_start=None;length=None;pending=[];range_end=0;range_uri=None;byte_range=None
     for line in lines:
         line=line.strip()
         if line.startswith('#EXT-X-MEDIA-SEQUENCE:'):sequence=int(line.split(':',1)[1])
         elif line.startswith('#EXT-X-TARGETDURATION:'):target=int(line.split(':',1)[1])
+        elif line.startswith('#EXT-X-BYTERANGE:'):
+            match=re.fullmatch(r'#EXT-X-BYTERANGE:(\d+)(?:@(\d+))?',line)
+            if not match:raise ValueError('Intervalo de bytes inválido no DVR.')
+            byte_range=(int(match[1]),int(match[2]) if match[2] else None)
         elif line.startswith('#EXT-X-KEY:') or line.startswith('#EXT-X-MAP:'):
             line=re.sub(r'URI="([^"]+)"',lambda m:'URI="'+remote(url,m[1])+'"',line)
             if line.startswith('#EXT-X-KEY:'):key=line
@@ -25,10 +29,17 @@ def slice_playlist(text,url,start,duration):
             length=float(line.split(':',1)[1].split(',')[0])
             if not math.isfinite(length) or not 0<length<120:raise ValueError('Duração de segmento inválida.')
         elif line and not line.startswith('#') and length is not None:
+            if byte_range:
+                size,begin=byte_range
+                if size<=0:raise ValueError('Intervalo de bytes vazio no DVR.')
+                if begin is None:
+                    if range_uri!=line:raise ValueError('O DVR omitiu o início do intervalo de bytes.')
+                    begin=range_end
+                pending.append(f'#EXT-X-BYTERANGE:{size}@{begin}');range_end=begin+size;range_uri=line
             if position+length>start and position<start+duration:
                 if first_start is None:first_start=position;first_seq=sequence;first_disc=disc
                 selected.append((key,init,pending.copy(),length,remote(url,line)))
-            position+=length;sequence+=1;length=None;pending=[]
+            position+=length;sequence+=1;length=None;pending=[];byte_range=None
             if position>=start+duration:break
     if not selected or position<start+duration-.1:raise ValueError('O trecho ainda não está disponível na lista do VOD. Aguarde a Twitch atualizar a gravação.')
     output=['#EXTM3U','#EXT-X-VERSION:3',f'#EXT-X-TARGETDURATION:{target}',f'#EXT-X-MEDIA-SEQUENCE:{first_seq}',f'#EXT-X-DISCONTINUITY-SEQUENCE:{first_disc}','#EXT-X-PLAYLIST-TYPE:VOD'];last_key=None;last_init=None
@@ -63,18 +74,31 @@ def fetch(info,target,start,duration,media,progress):
             result=subprocess.run(args,capture_output=True,timeout=240,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0))
             if result.returncode:raise ValueError('A Twitch não entregou os segmentos deste trecho.')
             media.probe(target);return 0
-        urls=[line for line in playlist.splitlines() if line and not line.startswith('#')]
+        urls=[];byte_range=None
+        for line in playlist.splitlines():
+            if line.startswith('#EXT-X-BYTERANGE:'):
+                size,begin=map(int,line.split(':',1)[1].split('@'));byte_range=(begin,begin+size-1)
+            elif line and not line.startswith('#'):
+                urls.append((line,byte_range));byte_range=None
         total=0;deadline=time.monotonic()+180
         with requests.Session() as session,selection.open('wb') as output:
-            for index,url in enumerate(urls):
+            for index,(url,byte_range) in enumerate(urls):
                 progress(f'Obtendo segmento {index+1} de {len(urls)} do trecho…')
-                with session.get(url,headers=headers,stream=True,timeout=25) as segment:
+                request_headers=dict(headers)
+                if byte_range:request_headers['Range']=f'bytes={byte_range[0]}-{byte_range[1]}'
+                with session.get(url,headers=request_headers,stream=True,timeout=25) as segment:
                     segment.raise_for_status()
+                    if byte_range and (segment.status_code!=206 or not segment.headers.get('Content-Range','').startswith(f'bytes {byte_range[0]}-{byte_range[1]}/')):
+                        raise ValueError('A KICK não respeitou o intervalo solicitado; download interrompido para não baixar a live inteira.')
+                    received=0
                     for chunk in segment.iter_content(512*1024):
                         if time.monotonic()>deadline:raise ValueError('A Twitch demorou para entregar o trecho.')
                         total+=len(chunk)
                         if total>256*1024**2:raise ValueError('Trecho excedeu 256 MB. Escolha um intervalo menor.')
+                        received+=len(chunk)
+                        if byte_range and received>byte_range[1]-byte_range[0]+1:raise ValueError('A KICK retornou bytes além do trecho pedido.')
                         output.write(chunk)
+                    if byte_range and received!=byte_range[1]-byte_range[0]+1:raise ValueError('A KICK entregou um segmento incompleto.')
         progress('Preparando o trecho original sem recodificar a imagem…')
         media.run(['-fflags','+genpts','-i',selection,'-map','0:v:0','-map','0:a:0?','-c','copy','-avoid_negative_ts','make_zero','-movflags','+faststart',target])
         probe=media.probe(target)

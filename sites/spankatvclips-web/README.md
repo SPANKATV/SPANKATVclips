@@ -38,3 +38,10 @@ Todos, Para revisar, Aprovados, Pendências e Enviados usam a mesma classificaç
 Após o YouTube confirmar o ID, privacidade privada e processamento concluído, os arquivos exclusivos locais são removidos. Mantém-se somente o registro de envio e os dados de identificação do trecho para evitar repetição. Arquivos compartilhados com outros cortes são preservados. Se a confirmação estiver pendente ou falhar, as mídias permanecem. A checagem é retomada quando o aplicativo estiver aberto. A limpeza pós-envio foi validada em teste isolado, sem postagem real.
 
 Microfone: nesta instalação a captura está fixada no Microfone USB Audio Device (entrada física mono 16 kHz). Não escolhe Mixagem estéreo, cabos virtuais ou áudio de saída. Se o USB não estiver disponível, mostra erro em vez de trocar silenciosamente para outra entrada. Vazamento acústico/elétrico do fone ainda pode entrar pelo próprio microfone.
+
+
+## Motor de animação e som — 03/12/2026
+
+Perfil padrão `spanka_motion_v1`: entrada suave de legendas, agrupamento de palavras com tempos reais e destaque mantendo fonte/cor escolhidas. Camada compartilhada em `studio/creator/editing_effects.py`, usada pelo Creator e `spanka_media.py` dos Clips. Sons sintetizados localmente, sem API ou assinatura. Entrada discreta; eventos específicos exigem `editing_events` com `time` relativo ao export, `kind`, `verified: true` e `evidence`. Não infere loot ou lucro de falas.
+
+`source_has_captions: true` evita duplicar legenda já gravada na fonte (precisa de conferência). `sound_effects: false` desliga os acentos; `editing_profile: spankatv_red` mantém o anterior. Export antigo não é alterado e envio continua sujeito à revisão. Pesquisa e testes locais em `exports/pesquisa-edicao-robrun-2026-12-03/`.

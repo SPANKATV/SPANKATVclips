@@ -4,8 +4,14 @@ import difflib,hashlib,json,math,os,re,subprocess,textwrap,unicodedata
 import av,imageio_ffmpeg
 from functools import lru_cache
 
-@lru_cache(maxsize=1)
+_NVENC_DISABLED_UNTIL=0
+
 def nvenc_available():
+    import time
+    return time.monotonic()>=_NVENC_DISABLED_UNTIL and _probe_nvenc_available()
+
+@lru_cache(maxsize=1)
+def _probe_nvenc_available():
     import tempfile
     try:
         with tempfile.TemporaryDirectory(prefix='spanka-encoder-') as tmp:
@@ -59,16 +65,43 @@ def quality_report(path, expected_duration, width=1080, height=1920, expect_audi
         checks['first_frame_decodes']=next(container.decode(video=0),None) is not None
     return {'technical_pass':all(checks.values()),'checks':checks,'media':info,
             'editorial_review':'pending','copyright_check':'not_performed'}
-def run(args):
-    args=list(map(str,args))
-    result=subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(),'-hide_banner','-loglevel','error','-y',
-        '-threads','1','-filter_threads','1','-filter_complex_threads','1',*args[:-1],'-threads','1',args[-1]],
-        capture_output=True,encoding='utf-8',errors='replace',
-        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0))
-    if result.returncode:
-        try:Path(args[-1]).with_suffix('.render-error.log').write_text(result.stderr,encoding='utf-8')
+def run(args,on_progress=None):
+    import time
+    global _NVENC_DISABLED_UNTIL
+    args=list(map(str,args));target=Path(args[-1]);started=time.monotonic();changed=started;previous=-1
+    progress_file=target.with_suffix('.encode-progress.txt') if on_progress else None
+    command=[imageio_ffmpeg.get_ffmpeg_exe(),'-hide_banner','-loglevel','error','-y',
+        '-threads','1','-filter_threads','1','-filter_complex_threads','1',*(['-progress',str(progress_file),'-stats_period','2'] if progress_file else []),*args[:-1],'-threads','1',args[-1]]
+    process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+        encoding='utf-8',errors='replace',creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0))
+    stalled=False
+    while True:
+        try:
+            _,stderr=process.communicate(timeout=5)
+            break
+        except subprocess.TimeoutExpired:
+            now=time.monotonic()
+            if progress_file and progress_file.exists():
+                try:
+                    matches=re.findall(r'out_time_us=(\d+)',progress_file.read_text(errors='replace'))
+                    if matches:on_progress(int(matches[-1])/1000000)
+                except (OSError,ValueError):pass
+            try:size=target.stat().st_size
+            except OSError:size=0
+            if size>previous:previous=size;changed=now
+            # A broken encoder can stay alive forever without writing a frame.
+            # Kill only this child; render() can then try the CPU encoder once.
+            if now-changed>60 or now-started>1200:
+                stalled=True;process.kill();_,stderr=process.communicate();break
+    if stalled and 'h264_nvenc' in args:
+        _NVENC_DISABLED_UNTIL=time.monotonic()+300
+        _probe_nvenc_available.cache_clear()
+    if stalled or process.returncode:
+        diagnostic='encoder_stalled_without_output_progress' if stalled else re.sub(r'https?://\S+','[URL]',stderr or '')
+        try:target.with_suffix('.render-error.log').write_text(diagnostic,encoding='utf-8')
         except OSError:pass
-        raise ValueError('O processamento do vídeo falhou. Fonte preservada; diagnóstico salvo junto da prévia.')
+        raise ValueError('O exportador parou de avançar. Fonte preservada; tentando a alternativa disponível.' if stalled else 'O processamento do vídeo falhou. Fonte preservada; diagnóstico salvo junto da prévia.')
+
 def digest(path):
     h=hashlib.sha256()
     with Path(path).open('rb') as f:
@@ -130,8 +163,29 @@ def caption_phrases(segments, max_words=4, max_chars=24):
 
     Segment-only timing is proportionally estimated, not forced alignment.
     """
-    phrases=[]
+    # SPANKATVclips supplies one timestamped word per segment. Join adjacent
+    # words before grouping, retaining every real ASR boundary; otherwise the
+    # caption flickers one word at a time despite the four-word preset.
+    normalized=[];pending=[]
+    def flush_words():
+        if pending:
+            normalized.append({'start':pending[0]['start'],'end':pending[-1]['end'],
+                               'text':' '.join(w['text'] for w in pending),
+                               'words':[dict(w) for w in pending]})
+            pending.clear()
     for segment in segments:
+        a=float(segment['start']);b=float(segment['end'])
+        tokens=clean_text(segment['text']).split()
+        if not math.isfinite(a) or not math.isfinite(b) or b<=a:continue
+        if len(tokens)==1 and not segment.get('words'):
+            if pending and (a-pending[-1]['end']>.35 or a<pending[-1]['end']-.02):
+                flush_words()
+            pending.append({'text':tokens[0],'start':a,'end':b})
+        else:
+            flush_words();normalized.append(segment)
+    flush_words()
+    phrases=[]
+    for segment in normalized:
         start=float(segment['start']);end=float(segment['end'])
         if end<=start:continue
         words=clean_text(segment['text']).split()
@@ -166,6 +220,11 @@ def make_ass(path,segments,width,height,font='Montserrat',color='cyan',*,margin_
     size=round(width*.078) if height>width else round(height*.065)
     margin=round(height*.14) if margin_bottom is None else int(margin_bottom)
     if not 0<=margin<height:raise ValueError('Posição de legenda inválida.')
+    if preset=='spanka_motion_v1':
+        from editing_effects import write_captions
+        write_captions(path,caption_phrases(segments),width,height,margin,font,CAPTION_COLORS[color],clean_text,asstime)
+        path.with_suffix('.srt').write_text('\n\n'.join(f'{i+1}\n{stamp(s["start"])} --> {stamp(s["end"])}\n{s["text"]}' for i,s in enumerate(segments)),encoding='utf-8-sig')
+        return
     if preset=='spankatv_red':
         from caption_reference import write
         write(path,caption_phrases(segments),width,height,margin,clean_text,asstime)
@@ -211,18 +270,9 @@ def add_reference_hook(path,segments,headline=''):
 
 
 def thumbnail(source,path,title,at,fonts):
-    from PIL import Image,ImageDraw,ImageFont,ImageEnhance
-    raw=path.with_suffix('.frame.jpg');run(['-ss',at,'-i',source,'-frames:v','1','-vf','scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720',raw])
-    image=Image.open(raw).convert('RGB');image=ImageEnhance.Brightness(image).enhance(.52)
-    draw=ImageDraw.Draw(image);fontfile=fonts/'Montserrat-Bold.ttf'
-    if not fontfile.exists():fontfile=fonts/'Montserrat.ttf'
-    font=ImageFont.truetype(str(fontfile),74) if fontfile.exists() else ImageFont.load_default(size=64)
-    lines=textwrap.wrap(title.strip()[:110] or 'EM ANÁLISE',width=22,max_lines=3,placeholder='…')
-    draw.rectangle((64,82,76,625),fill='#ee53ae')
-    y=190
-    for line in lines:draw.text((108,y),line.upper(),font=font,fill='white',stroke_width=2,stroke_fill='#11121d');y+=100
-    image.save(path,quality=92)
-    raw.unlink(missing_ok=True)
+    """Plain preview frame only. Custom artwork is made outside the app."""
+    run(['-ss',at,'-i',source,'-frames:v','1','-vf','scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2','-threads','1',path])
+
 
 _whisper=None
 def align_script(words,script):
@@ -251,11 +301,12 @@ def align_script(words,script):
     return result
 
 def caption_segments(audio,folder,models,translate,script=''):
-    global _whisper
-    if _whisper is None:
-        from faster_whisper import WhisperModel
-        _whisper=WhisperModel('small',device='cpu',compute_type='int8',download_root=str(models),cpu_threads=2)
-    segments,info=_whisper.transcribe(str(audio),beam_size=3,vad_filter=True,word_timestamps=True,**({'language':'pt','initial_prompt':script[:500]} if script else {}))
+    from asr_runtime import use_model
+    with use_model(models) as model:
+        return _caption_segments_with_model(model,audio,folder,models,translate,script)
+
+def _caption_segments_with_model(model,audio,folder,models,translate,script=''):
+    segments,info=model.transcribe(str(audio),beam_size=3,vad_filter=True,word_timestamps=True,**({'language':'pt','initial_prompt':script[:500]} if script else {}))
     if script:
         words=[{'start':w.start,'end':w.end,'text':w.word.strip()} for seg in segments for w in (seg.words or [])]
         return align_script(words,script)
@@ -301,7 +352,7 @@ def render(item,source,folder,shared,progress):
             kokoro_voice.generate(item['script'],audio,voice)
         with av.open(str(audio)) as c:duration=float(c.duration/av.time_base)
     segments=[]
-    if item.get('captions'):
+    if item.get('captions') and not item.get('source_has_captions',False):
         if voice=='original' and not info['audio']:raise ValueError('O vídeo não tem áudio para criar legendas. Desmarque legendas ou escolha narração.')
         progress('Reconhecendo a fala e preparando legendas…',50)
         cached=item.get('episode_captions') if voice=='original' and not item.get('translate_captions') else None
@@ -311,9 +362,12 @@ def render(item,source,folder,shared,progress):
             segments=caption_segments(audio,folder,shared/'data/models',item.get('translate_captions',False),item.get('script','') if voice!='original' else '')
     width,height=(1080,1920) if item['format']=='short' else (1920,1080)
     filters=visual_filter(info,width,height,item.get('framing','fit'),float(item.get('zoom',1)),item.get('webcam_region'))+f',tpad=stop_mode=clone:stop_duration={duration:.3f}'
-    if segments:
-        if item.get('caption_panel'):filters+=f',drawbox=x=0:y=ih*0.76:w=iw:h=ih*0.14:color=0x11121d:t=fill'
-        subtitle=folder/'captions.ass';make_ass(subtitle,segments,width,height,item.get('caption_font','Montserrat'),item.get('caption_color','cyan'))
+    hud_applied=False
+    if segments or item.get('loot_marks'):
+        if segments and item.get('caption_panel'):filters+=f',drawbox=x=0:y=ih*0.76:w=iw:h=ih*0.14:color=0x11121d:t=fill'
+        subtitle=folder/'captions.ass';make_ass(subtitle,segments,width,height,item.get('caption_font','Montserrat'),item.get('caption_color','cyan'),preset=item.get('editing_profile','spanka_motion_v1'))
+        from loot_hud import append_hud
+        hud_applied=append_hud(subtitle,item,duration,width,height,asstime)
         escaped=subtitle.resolve().as_posix().replace(':','\\:').replace("'","\\'")
         escaped_fonts=(shared/'fonts').resolve().as_posix().replace(':','\\:').replace("'","\\'")
         filters+=f",ass=filename='{escaped}':fontsdir='{escaped_fonts}'"
@@ -337,11 +391,34 @@ def render(item,source,folder,shared,progress):
     encoding=(['-c:v','h264_nvenc','-preset','p3','-rc','vbr','-cq','18','-b:v','0']
               if use_nvenc
               else ['-c:v','libx264','-preset','veryfast','-crf','17'])
-    try:run([*inputs,'-vf',filters,*maps,'-t',duration,*encoding,'-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',output])
+    def encode_progress(seconds):progress('Exportando a prévia para revisão…',min(85,72+int(13*seconds/duration)))
+    try:run([*inputs,'-vf',filters,*maps,'-t',duration,*encoding,'-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',output],on_progress=encode_progress)
     except ValueError:
         if not use_nvenc:raise
-        run([*inputs,'-vf',filters,*maps,'-t',duration,'-c:v','libx264','-preset','veryfast','-crf','17','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',output])
-    progress('Criando a thumbnail…',94)
-    thumbnail(source,folder/'thumbnail.jpg',item.get('thumbnail_text') or item['title'],max(0,min(start+2,end-.2)),shared/'fonts')
+        progress('Acelerador indisponível. Exportando pelo modo de compatibilidade…',73)
+        run([*inputs,'-vf',filters,*maps,'-t',duration,'-c:v','libx264','-preset','veryfast','-crf','17','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',output],on_progress=encode_progress)
+    effects_report={'profile':item.get('editing_profile','spanka_motion_v1'),'events':[],'original_audio_preserved':True,
+                    'baked_captions_preserved':bool(item.get('source_has_captions',False)),'loot_hud':hud_applied}
+    if effects_report['profile']=='spanka_motion_v1' and probe(output)['audio']:
+        from editing_effects import event_plan,sound_track
+        cues=event_plan(item,duration,segments)
+        if cues:
+            progress('Aplicando efeitos sonoros locais e conferindo a prévia…',88)
+            sound=folder/'editing-effects.wav';sound_track(sound,duration,cues)
+            candidate=folder/'output-effects.mp4'
+            # Original mix remains dry. Only added cues are ducked around it.
+            graph=('[0:a]asplit=2[dry][key];[1:a][key]sidechaincompress='
+                   'threshold=0.02:ratio=10:attack=5:release=180[fx];'
+                   '[dry][fx]amix=inputs=2:duration=first:normalize=0,'
+                   'alimiter=limit=0.97:level=0[mix]')
+            run(['-i',output,'-i',sound,'-filter_complex',graph,'-map','0:v:0','-map','[mix]',
+                 '-c:v','copy','-c:a','aac','-b:a','192k','-t',duration,'-movflags','+faststart',candidate])
+            checked=quality_report(candidate,duration,width,height)
+            if not checked['technical_pass']:raise ValueError('A prévia com efeitos não passou na validação; export anterior preservado.')
+            candidate.replace(output)
+            effects_report['events']=cues
+            effects_report['sound_origin']='locally_synthesized_original'
+    (folder/'editing-effects.json').write_text(json.dumps(effects_report,ensure_ascii=False,indent=2),encoding='utf-8')
+    # Preserve the user's chosen cover across edits; generate only on request.
     clip.unlink(missing_ok=True)
-    return {'output':'output.mp4','thumbnail':'thumbnail.jpg','duration':duration,'output_digest':digest(output),'caption_file':'captions.srt' if segments else None,'progress':100}
+    return {'output':'output.mp4','duration':duration,'output_digest':digest(output),'channel_outro_applied':False,'channel_outro_seconds':0,'caption_file':'captions.srt' if segments else None,'progress':100}

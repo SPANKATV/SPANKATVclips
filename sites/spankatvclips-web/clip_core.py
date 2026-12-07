@@ -73,13 +73,9 @@ class Engine:
         self.auth=Connections(PROCESSOR/'data/creator/secrets','http://127.0.0.1:8768')
     def accounts(self):return self.auth.channel_choices('youtube')
     def transcribe(self,path):
-        from faster_whisper import WhisperModel
-        with self.asr_lock:
-            if self.model is None:
-                self.notify('Carregando reconhecimento local de voz…')
-                self.model=WhisperModel('small',device='cpu',compute_type='int8',cpu_threads=1,
-                    download_root=str(PROCESSOR/'data/models'),local_files_only=True)
-            segments,_=self.model.transcribe(str(path),language='pt',beam_size=2,word_timestamps=True,vad_filter=True)
+        from asr_runtime import use_model
+        with self.asr_lock, use_model(PROCESSOR/'data/models') as model:
+            segments,_=model.transcribe(str(path),language='pt',beam_size=2,word_timestamps=True,vad_filter=True)
             return [{'text':w.word.strip(),'start':w.start,'end':w.end} for s in segments for w in (s.words or [])]
     def run_media(self,args):
         import media
@@ -187,7 +183,7 @@ class Engine:
             title=titles[0]
             values=dict(title=title,title_options=titles,description=description_with_promotion('Momento da minha live.'),
                 hashtags=['#SPANKATV','#Gameplay'],tags=['SPANKATV','Gameplay'],
-                format='short' if duration<=180 else 'long',mode='authorized',source_workflow='local',
+                format='short',mode='authorized',source_workflow='local',
                 media_rights='user_managed',rights_note='',voice='original',preserve_voice=True,
                 **settings,webcam_detection=camera_check,
                 translate_captions=False,start=source_start,end=source_start+duration,
@@ -196,6 +192,7 @@ class Engine:
             if creator_item_id:
                 old=db.get(creator_item_id)
                 if db.receipt(creator_item_id,'youtube') or db.receipt(creator_item_id,'tiktok'):raise ValueError('Este corte já tem histórico de envio. Não substituí a versão.')
+                values['title']=old['title']  # Re-editing never silently rewrites the user's title.
                 item=db.update(creator_item_id,values,edit=True,expected=old['revision'])
             else:item=db.add('item',**values)
             dest=data/'items'/item['id'];dest.mkdir(parents=True,exist_ok=True)
@@ -210,7 +207,7 @@ class Engine:
                     self.journal.update(ident,'rendering',message=text,progress=percent);self.notify(text)
                 result=media.render(media.with_background_music(item,data),source,dest,PROCESSOR,report)
                 info=media.probe(dest/'output.mp4')
-                if abs(info['duration']-duration)>1 or not info['audio']:raise ValueError('Prévia não passou na conferência técnica.')
+                if abs(info['duration']-float(result.get('duration',duration)))>1 or not info['audio']:raise ValueError('Prévia não passou na conferência técnica.')
                 for key in ('output','thumbnail','caption_file'):
                     if result.get(key):result[key]=(dest/result[key]).relative_to(data).as_posix()
                 db.update(item['id'],{**result,'state':'review','message':'Marcado por voz. Assista, aprove ou reprove; nenhum envio automático.'})

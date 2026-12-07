@@ -8,3 +8,13 @@
 **/*.mp4
 **/*.wav
 **/*.sqlite*
+
+**/data/
+**/.env*
+**/*token*.json
+**/*credential*.json
+**/*client_secret*.json
+**/cookies*
+**/*.zip
+**/*.exe
+

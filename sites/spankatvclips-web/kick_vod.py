@@ -5,7 +5,16 @@ from urllib.parse import urljoin,urlsplit
 def info(url):
     match=re.fullmatch(r'https://kick\.com/[A-Za-z0-9_-]+/videos/([a-f0-9-]{36})',url)
     if not match:raise ValueError('VOD KICK inválido.')
-    response=requests.get('https://kick.com/api/v1/video/'+match[1],timeout=20);response.raise_for_status();doc=response.json();source=doc.get('source')
+    response=requests.get('https://kick.com/api/v1/video/'+match[1],timeout=20)
+    if response.status_code in (404,405):
+        channel=urlsplit(url).path.split('/')[1]
+        listing=requests.get('https://kick.com/api/v2/channels/'+channel+'/videos',timeout=25)
+        listing.raise_for_status();rows=listing.json()
+        if isinstance(rows,dict):rows=rows.get('data',[])
+        doc=next((row for row in rows if (row.get('video') or {}).get('uuid')==match[1]),{})
+    else:
+        response.raise_for_status();doc=response.json()
+    source=doc.get('source')
     if not source or urlsplit(source).scheme!='https':raise ValueError('A KICK ainda não disponibilizou a gravação deste VOD.')
     playlist=requests.get(source,timeout=25);playlist.raise_for_status();lines=playlist.text.splitlines();variants=[]
     for index,line in enumerate(lines):

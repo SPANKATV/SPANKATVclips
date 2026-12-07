@@ -2,14 +2,16 @@
 from pathlib import Path
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 from concurrent.futures import ThreadPoolExecutor
-import json,secrets,sys,re,os,math
+import json,secrets,sys,re,os,math,html,time
 from urllib.parse import urlparse,parse_qs
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT.parents[1]/'spankatvclips'))
 from clip_core import Engine,concat_list
 ENGINE=Engine(recover=True)
 POOL=ThreadPoolExecutor(max_workers=1)
-TOKEN=secrets.token_urlsafe(32)
+# A controlled local upgrade can retain the current session so open windows
+# don't lose authorization while the idle renderer reloads. No disk token.
+TOKEN=os.environ.pop('SPANKACLIPS_SESSION_TOKEN',None) or secrets.token_urlsafe(32)
 from secret_store import save as save_secret,load as load_secret
 SESSION_FILE=ENGINE.home/'twitch-session.credential'
 from native_voice import VoiceListener
@@ -24,6 +26,7 @@ OVERLAY=TimerOverlay()
 from timer_voice import TimerVoice
 VOICE=TimerVoice(on_timer=OVERLAY.send,transcribe=ENGINE.transcribe)
 PORT=int(os.getenv('SPANKACLIPS_PORT','8878'))
+ENGINE.auth.base=f'http://127.0.0.1:{PORT}'
 from creator_bridge import Bridge
 BRIDGE=Bridge(ENGINE,POOL,ROOT.parents[1]/'studio/processor/data/creator')
 def produce(identifier,body):
@@ -77,7 +80,7 @@ def produce_kick_live(identifier,info,start,duration):
         fresh=next(j for j in ENGINE.journal.list() if j['id']==identifier)
         OVERLAY.send('clip_ready' if fresh['state']=='ready' else 'clip_failed')
     except Exception as exc:
-        ENGINE.journal.update(identifier,'error',message=str(exc) if isinstance(exc,ValueError) else 'Falha ao obter trecho da live KICK. Nenhum envio realizado.')
+        ENGINE.journal.update(identifier,'error',message=str(exc) if isinstance(exc,ValueError) else 'Falha ao obter trecho da live KICK. Nenhum envio realizado.',failure_type=type(exc).__name__,failure_http_status=getattr(getattr(exc,'response',None),'status_code',None))
         OVERLAY.send('clip_failed')
 
 class Handler(SimpleHTTPRequestHandler):
@@ -88,7 +91,23 @@ class Handler(SimpleHTTPRequestHandler):
     def valid(self):return self.headers.get('Host') in (f'127.0.0.1:{PORT}',f'localhost:{PORT}')
     def do_GET(self):
         if not self.valid():return self.json({'error':'Host inválido'},403)
-        if self.path=='/api/engine':return self.json({'token':TOKEN,'ready':True,'nativeVoice':False,'voiceCursor':VOICE.sequence,'timerCommands':TIMER_COMMANDS})
+        if self.path=='/api/youtube-connect':
+            self.send_response(302);self.send_header('Location','/accounts.html');self.send_header('Content-Length','0');self.end_headers();return
+        if urlparse(self.path).path=='/oauth/callback/youtube':
+            try:
+                info=ENGINE.auth.callback('youtube',parse_qs(urlparse(self.path).query))
+                message='YouTube conectado: '+str(info.get('name',info.get('id','')))+'. Pode voltar ao SPANKATVclips.'
+                status=200
+            except ValueError as exc:message=str(exc);status=400
+            except Exception:message='Não foi possível concluir a conexão. Volte ao programa e tente novamente.';status=502
+            payload=('<!doctype html><meta charset="utf-8"><title>Conexão YouTube</title><h1>'+html.escape(message)+'</h1><a href="/accounts.html">Voltar às contas</a>').encode()
+            self.send_response(status);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(payload)));self.end_headers();self.wfile.write(payload);return
+        if self.path=='/api/youtube/status':
+            if self.headers.get('X-Spanka-Token')!=TOKEN:return self.json({'error':'Sessão inválida'},403)
+            return self.json(ENGINE.auth.status()['youtube'])
+        if self.path=='/api/engine':
+            from asr_runtime import status as asr_status
+            return self.json({'token':TOKEN,'ready':True,'nativeVoice':False,'voiceCursor':VOICE.sequence,'timerCommands':TIMER_COMMANDS,'asrMemory':asr_status()})
         if self.path.startswith('/api/voice?'):
             if self.headers.get('X-Spanka-Token')!=TOKEN:return self.json({'error':'Sessão inválida'},403)
             try:after=int(parse_qs(urlparse(self.path).query).get('after',['0'])[0])
@@ -107,12 +126,19 @@ class Handler(SimpleHTTPRequestHandler):
             return self.json(editor_settings.load(ENGINE.home,Store(ROOT.parents[1]/'studio/processor/data/creator/creator.sqlite3')))
         if self.path=='/api/jobs':
             if self.headers.get('X-Spanka-Token')!=TOKEN:return self.json({'error':'Sessão inválida'},403)
-            return self.json([{'id':c['id'],'requestId':c.get('requestId'),'state':c['state'],'message':c.get('message'),'progress':c.get('progress'),'creatorId':c.get('creator_id'),'hasPreview':bool(c.get('output') and Path(c['output']).is_file()),'vodUrl':c.get('vodUrl'),'start':c.get('start'),'end':c.get('end'),'edited':bool(c.get('edited')),'deleted':c.get('state')=='recovered',**BRIDGE.describe(c)} for c in ENGINE.journal.list()])
+            return self.json([{'id':c['id'],'requestId':c.get('requestId'),'title':c.get('title') or ('KICK · '+str(c.get('seconds',''))+' segundos'),'clickedAt':c.get('clicked_at'),'platform':c.get('platform'),'seconds':c.get('seconds'),'state':c['state'],'message':c.get('message'),'progress':c.get('progress'),'creatorId':c.get('creator_id'),'hasPreview':bool(c.get('output') and Path(c['output']).is_file()),'vodUrl':c.get('vodUrl'),'start':c.get('start'),'end':c.get('end'),'edited':bool(c.get('edited')),'deleted':c.get('state')=='recovered',**BRIDGE.describe(c)} for c in ENGINE.journal.list()])
+        cover=re.fullmatch(r'/api/thumbnail/([a-f0-9]{24})/([0-2])',urlparse(self.path).path)
+        if cover:
+            try:
+                item=BRIDGE.db.get(cover[1]);choices=item.get('thumbnail_options',[]);p=(BRIDGE.data/choices[int(cover[2])]).resolve()
+                if BRIDGE.data.resolve() not in p.parents or not p.is_file():raise ValueError()
+                payload=p.read_bytes();self.send_response(200);self.send_header('Content-Type','image/jpeg');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(payload)));self.end_headers();self.wfile.write(payload);return
+            except (ValueError,IndexError):return self.json({'error':'Capa indisponível'},404)
         m=re.fullmatch(r'/api/preview/([a-f0-9]{16})',urlparse(self.path).path)
         if m:
             job=next((c for c in ENGINE.journal.list() if c['id']==m[1] and c.get('output')),None)
             if not job:return self.json({'error':'Prévia indisponível'},404)
-            p=Path(job['output'])
+            p=BRIDGE.preview_path(job)
             if not p.is_file():return self.json({'error':'O arquivo do corte não está disponível.'},404)
             size=p.stat().st_size;start=0;end=size-1;range_header=self.headers.get('Range')
             if range_header:
@@ -144,7 +170,53 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
     def do_POST(self):
         if not self.valid() or self.headers.get('X-Spanka-Token')!=TOKEN or self.headers.get('Origin') not in (f'http://127.0.0.1:{PORT}',f'http://localhost:{PORT}'):return self.json({'error':'Sessão inválida'},403)
+        if self.path=='/api/offline/cuts':
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<8192:raise ValueError('Pedido inválido.')
+                body=json.loads(self.rfile.read(size))
+                import offline_cuts,media
+                source,parts=offline_cuts.plan(body.get('path',''),body.get('start',0),body.get('duration',300),body.get('count',1),media.probe)
+                jobs=[]
+                for start,duration in parts:
+                    session='offline:'+str(source)+':'+str(source.stat().st_mtime_ns)+':'+str(duration)
+                    ident=ENGINE.journal.reserve(session,start+duration,{'platform':'local','seconds':duration,'start':start,'end':start+duration,'title':'Gravação local · '+source.stem})
+                    if ident:
+                        POOL.submit(offline_cuts.run,ENGINE,ident,source,start,duration,BRIDGE.data)
+                        jobs.append(ident)
+                return self.json({'ids':jobs,'message':'Cortes na fila. Gravação original preservada.' if jobs else 'Esse intervalo já está na fila.'},202)
+            except (ValueError,TypeError,KeyError,OSError) as exc:return self.json({'error':str(exc)},400)
+        if self.path in ('/api/youtube/begin','/api/youtube/verify'):
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<1024:raise ValueError('Pedido inválido.')
+                body=json.loads(self.rfile.read(size))
+                if self.path.endswith('/begin'):return self.json({'url':ENGINE.auth.begin('youtube')})
+                return self.json(ENGINE.auth.verify('youtube',body.get('account_id')))
+            except (ValueError,TypeError) as exc:return self.json({'error':str(exc)},400)
+        if self.path=='/api/kick/retry':
+            identifier=None
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<256:raise ValueError('Pedido inválido.')
+                identifier=json.loads(self.rfile.read(size))['id']
+                job=next((j for j in ENGINE.journal.list() if j['id']==identifier),None)
+                if not job or job.get('platform')!='kick' or job.get('creator_id') or job['state'] not in ('error','interrompido'):
+                    raise ValueError('Este pedido não pode ser recuperado por aqui.')
+                import requests,kick_dvr,kick_live
+                if job.get('seconds') not in kick_live.ALLOWED or not isinstance(job.get('clicked_at'),(float,int)):
+                    raise ValueError('O pedido antigo não tem horário e duração suficientes para recuperação segura.')
+                response=requests.get('https://kick.com/api/v2/channels/spanka-tv/info',timeout=20);response.raise_for_status()
+                live=response.json().get('livestream') or {}
+                if not live.get('id'):raise ValueError('A live original não está disponível para recuperação pelo DVR.')
+                info,start,metadata=kick_dvr.snapshot(job['seconds'],job['clicked_at'],live['id'])
+                ENGINE.journal.update(identifier,'queued',start=start,end=start+job['seconds'],live_id=metadata['live_id'],source_height=metadata['height'],edited=True,message='Recuperando o trecho no horário do pedido original…',progress=1)
+                POOL.submit(produce_kick_live,identifier,info,start,job['seconds'])
+                return self.json({'id':identifier,'platform':'kick'},202)
+            except (ValueError,TypeError,KeyError) as exc:return self.json({'error':str(exc),'id':identifier},400)
+            except Exception:return self.json({'error':'Não foi possível recuperar o DVR KICK agora. O horário original continua salvo.','id':identifier},502)
         if self.path=='/api/kick/live':
+            ident=None
             try:
                 size=int(self.headers.get('Content-Length','0'))
                 if not 0<size<4096:raise ValueError('Pedido inválido.')
@@ -152,14 +224,31 @@ class Handler(SimpleHTTPRequestHandler):
                 if not re.fullmatch(r'[a-f0-9-]{36}',request_id):raise ValueError('Identificador inválido.')
                 old=next((j for j in ENGINE.journal.list() if j.get('requestId')=='kick-live-'+request_id),None)
                 if old:return self.json({'id':old['id']})
-                if any(j['state'] in ('queued','rendering') for j in ENGINE.journal.list()):raise ValueError('Aguarde o corte atual terminar para preservar o instante do próximo clique.')
                 import kick_live
+                if body.get('seconds') not in kick_live.ALLOWED:raise ValueError('Escolha uma duração dos botões.')
+                clicked=time.time()
+                ident=ENGINE.journal.reserve('kick-request-'+request_id,clicked,{'requestId':'kick-live-'+request_id,'platform':'kick','seconds':body['seconds'],'clicked_at':clicked,'title':'KICK · '+str(body['seconds'])+' segundos','message':'Consultando a disponibilidade do trecho KICK…'})
                 info,start,metadata=kick_live.snapshot(body.get('seconds'))
-                ident=ENGINE.journal.reserve('kick-live-'+metadata['live_id'],metadata['clicked_at'],{'requestId':'kick-live-'+request_id,'platform':'kick','seconds':body['seconds'],'start':start,'end':start+body['seconds'],'live_id':metadata['live_id'],'source_height':metadata['height'],'edited':True})
+                ENGINE.journal.update(ident,'queued',start=start,end=start+body['seconds'],live_id=metadata['live_id'],source_height=metadata['height'],edited=True)
                 if not ident:raise ValueError('Já existe um pedido nesse instante. Aguarde alguns segundos.')
                 OVERLAY.send('clip_pending');POOL.submit(produce_kick_live,ident,info,start,body['seconds']);return self.json({'id':ident,'platform':'kick'},202)
+            except (ValueError,TypeError,KeyError) as exc:
+                if ident:ENGINE.journal.update(ident,'error',message=str(exc),progress=0)
+                return self.json({'error':str(exc),'id':ident},400)
+            except Exception as exc:
+                message='Não foi possível acessar a live KICK agora. Nenhum pedido foi enviado à Twitch.'
+                if ident:ENGINE.journal.update(ident,'error',message=message,progress=0,failure_type=type(exc).__name__,failure_http_status=getattr(getattr(exc,'response',None),'status_code',None))
+                return self.json({'error':message,'id':ident},502)
+        if self.path=='/api/discard-request':
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<256:raise ValueError('Pedido inválido.')
+                ident=json.loads(self.rfile.read(size))['id']
+                job=next((j for j in ENGINE.journal.list() if j['id']==ident),None)
+                if not job or job.get('creator_id') or job['state'] not in ('error','interrompido'):raise ValueError('Este pedido não pode ser removido por aqui.')
+                ENGINE.journal.update(ident,'recovered',message='Pedido sem arquivo removido da fila; histórico preservado.')
+                return self.json({'ok':True})
             except (ValueError,TypeError,KeyError) as exc:return self.json({'error':str(exc)},400)
-            except Exception:return self.json({'error':'Não foi possível acessar a live KICK agora. Nenhum pedido foi enviado à Twitch.'},502)
         if self.path=='/api/kick/import':
             try:
                 size=int(self.headers.get('Content-Length','0'))
@@ -172,6 +261,17 @@ class Handler(SimpleHTTPRequestHandler):
                 if not ident:raise ValueError('Clipe já recebido.')
                 POOL.submit(import_kick_clip,ident,url);return self.json({'id':ident},202)
             except (ValueError,KeyError,TypeError) as exc:return self.json({'error':str(exc)},400)
+        if self.path=='/api/trim-clip':
+            try:
+                import trim_clip
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<512:raise ValueError('Pedido inválido.')
+                body=json.loads(self.rfile.read(size));identifier=body['id']
+                prepared=trim_clip.prepare(BRIDGE,ENGINE,identifier,body['start'],body['end'])
+                ENGINE.journal.update(identifier,'rendering',message='Ajustando início e fim…',progress=5)
+                POOL.submit(trim_clip.render,BRIDGE,ENGINE,identifier,prepared)
+                return self.json({'ok':True},202)
+            except (ValueError,TypeError,KeyError) as exc:return self.json({'error':str(exc)},400)
         if self.path=='/api/edit-clip':
             try:
                 import editor_settings

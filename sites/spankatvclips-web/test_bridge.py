@@ -28,4 +28,22 @@ class BridgeTests(unittest.TestCase):
     self.assertEqual(bridge.action(body)['privacy'],'private');self.assertEqual(upload.call_count,1)
     with self.assertRaises(ValueError):bridge.action(body)
     self.assertEqual(upload.call_count,1)
+class BannerFailureTests(unittest.TestCase):
+ def test_banner_failure_before_renderer_catch_restores_preview(self):
+  from concurrent.futures import ThreadPoolExecutor
+  from types import SimpleNamespace
+  with tempfile.TemporaryDirectory() as tmp:
+   data=Path(tmp);source=data/'output.mp4';source.write_bytes(b'preserved')
+   db=Store(data/'creator.sqlite3');item=db.add('item',title='Teste',state='review',output='output.mp4')
+   class Journal:
+    state='ready'
+    def list(self):return [{'id':'job','state':self.state,'creator_id':item['id']}]
+    def update(self,ident,state,**values):self.state=state;self.values=values
+   journal=Journal();engine=SimpleNamespace(journal=journal)
+   with ThreadPoolExecutor(max_workers=1) as pool:
+    bridge=Bridge(engine,pool,data)
+    with patch('final_banner.prepare',return_value=(item,source)),patch('final_banner.render',side_effect=TypeError('old worker')):
+     bridge.action({'id':'job','action':'banner'})
+   self.assertEqual(journal.state,'ready');self.assertTrue(source.exists())
+   self.assertEqual(journal.values['failure_type'],'TypeError')
 if __name__=='__main__':unittest.main()
